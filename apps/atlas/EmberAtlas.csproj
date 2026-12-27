@@ -1,0 +1,51 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)'==''">Release</Configuration>
+    <PlatformTarget>x64</PlatformTarget>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>全收集图鉴</AssemblyName>
+    <RootNamespace>EmberAtlas</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <CodePage>65001</CodePage>
+    <Deterministic>true</Deterministic>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <KeepLegacyEntry Condition="Exists('$(OutputPath)EmberAtlas.exe')">true</KeepLegacyEntry>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="Exists('UI\Ember.ico')">UI\Ember.ico</ApplicationIcon>
+    <ApplicationIcon Condition="Exists('out\local-art\Inventory.ico')">out\local-art\Inventory.ico</ApplicationIcon>
+    <StartupObject>EmberAtlas.Program</StartupObject>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Tests'">
+    <OutputType>Exe</OutputType>
+    <AssemblyName>AtlasTests</AssemblyName>
+    <StartupObject>EmberAtlas.Tests</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Compile Include="Core\*.cs" />
+    <Compile Include="UI\*.cs" />
+    <Compile Include="Tests\*.cs" Condition="'$(Configuration)'=='Tests'" />
+    <Page Include="UI\*.xaml" />
+    <EmbeddedResource Include="Catalog\*.tsv" />
+    <EmbeddedResource Include="NOTICE.txt" />
+    <None Include="NOTICE.txt"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <!-- Update existing desktop shortcuts without adding a second entry to clean installs. -->
+  <Target Name="RefreshLegacyAtlas" AfterTargets="Build"
+          Condition="'$(Configuration)'=='Release' And '$(KeepLegacyEntry)'=='true'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(TargetDir)EmberAtlas.exe" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

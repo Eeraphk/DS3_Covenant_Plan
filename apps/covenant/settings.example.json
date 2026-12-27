@@ -1,0 +1,30 @@
+{
+  "material": "约定之证（耳朵）",
+  "remaining_target": 30,
+  "concord_remaining": 30,
+  "endurance_reference": null,
+  "coin_reference": null,
+  "concord_receipts": [],
+  "farm_stop_minutes": 0,
+  "auto_shutdown": false,
+  "auto_shutdown_on_stall": false,
+  "farm_stall_minutes": 5,
+  "window_on_top": false,
+  "hotkeys": {
+    "all": "Num3",
+    "concord": "Num4",
+    "sunlight": "Num5",
+    "shackle": "Num6",
+    "swordgrass": "Num7",
+    "tongue": "Num8",
+    "dregs": "Num9",
+    "demo": "Num3",
+    "record": "F8",
+    "trial": "F6",
+    "snapshot": "F11",
+    "stop": "F10"
+  },
+  "material_route_selected": "concord",
+  "route_profiles": {},
+  "material_routes": {}
+}

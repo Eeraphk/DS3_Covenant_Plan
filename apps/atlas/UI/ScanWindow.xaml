@@ -1,0 +1,43 @@
+<Window x:Class="EmberAtlas.ScanWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:EmberAtlas"
+        Title="检测存档  ·  全收集图鉴" Width="582" Height="484" MinWidth="480" MinHeight="395"
+        WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False" FontSize="15"
+        Background="#17171A" Foreground="#F1E9D9" FontFamily="Microsoft YaHei UI" UseLayoutRounding="True">
+  <Window.Resources><ResourceDictionary Source="Theme.xaml"/></Window.Resources>
+  <Border Background="#17171A" Padding="24,20">
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <TextBlock Text="检测存档" FontFamily="{StaticResource Serif}" FontSize="25" FontWeight="Bold" Foreground="#E8C891"/>
+        <CheckBox x:Name="InGame" Margin="0,14,0,0" Foreground="#E8D7BD" VerticalContentAlignment="Center"
+            Content="游戏中单次复制" Checked="ModeChanged" Unchecked="ModeChanged"
+            ToolTip="限本次检测。请等游戏右上角的保存图标消失。没有后台监听。"/>
+        <StackPanel x:Name="Choices">
+          <TextBlock Style="{StaticResource Eyebrow}" Text="游戏存档"/>
+          <DockPanel>
+            <Button Content="选择文件" DockPanel.Dock="Right" Margin="10,0,0,0" Click="BrowseSource"/>
+            <ComboBox x:Name="Sources" AutomationProperties.Name="游戏存档" SelectionChanged="Picked"/>
+          </DockPanel>
+          <TextBlock Style="{StaticResource Eyebrow}" Text="备份位置"/>
+          <DockPanel>
+            <Button Content="选择目录" DockPanel.Dock="Right" Margin="10,0,0,0" Click="BrowseFolder"/>
+            <Border Background="#1D1E20" BorderBrush="#48413A" BorderThickness="1" CornerRadius="3" Padding="10,6">
+              <TextBlock x:Name="Where" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="13"/>
+            </Border>
+          </DockPanel>
+        </StackPanel>
+        <TextBlock Text="每份约 9 MB，相同内容复用，旧备份保留。" Margin="0,10,0,0" TextWrapping="Wrap" FontSize="14" Foreground="{StaticResource Soft}"/>
+        <Border Background="#24211E" Margin="0,18,0,0" BorderBrush="#605038" BorderThickness="2,0,0,0" Padding="13,10">
+          <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{StaticResource Gold}" FontSize="14" LineHeight="21" AutomationProperties.LiveSetting="Polite"/>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+    <DockPanel Grid.Row="1" Margin="0,13,0,0">
+      <Button x:Name="Start" DockPanel.Dock="Right" Content="备份并检测" IsDefault="True" Style="{StaticResource Accent}" Click="Run"/>
+      <Button x:Name="Back" DockPanel.Dock="Right" Content="返回" Margin="0,0,12,0" Padding="20,7" Click="Cancel"/>
+      <TextBlock Text="非官方工具  ·  无法保证账号不受限" TextWrapping="Wrap" Style="{StaticResource Quiet}"/>
+    </DockPanel>
+  </Grid>
+  </Border>
+</Window>

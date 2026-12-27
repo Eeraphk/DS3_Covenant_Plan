@@ -1,0 +1,23 @@
+DS3_Covenant_Plan
+Copyright (C) 2026 joker
+Original project code is licensed under GPL-3.0-only. See LICENSE.
+
+DARK SOULS® III & ©BANDAI NAMCO Entertainment Inc. / ©2011-2016 FromSoftware, Inc.
+https://store.steampowered.com/app/374320/DARK_SOULS_III/?l=english
+
+本项目由玩家制作，与万代南梦宫娱乐及 FromSoftware 无隶属、合作或授权关系。
+游戏名称、标志、角色、物品图标、原画、游戏截图等权利归各自权利人所有。
+署名和开源许可均不授予游戏素材的再分发权。本项目未取得额外的游戏美术再分发授权。
+This unofficial fan project is not affiliated with or endorsed by Bandai Namco
+Entertainment or FromSoftware. Rights in game materials and trademarks remain
+with their respective owners. No redistribution license for that art is implied.
+
+Asset provenance and scope of third-party rights: docs/assets.md
+Runtime, license locations and component source references: docs/dependencies.md
+proxy_tools BSD notice: docs/proxy_tools-BSD.txt
+Atlas code and data acknowledgements: apps/atlas/NOTICE.txt in source,
+程序文件/apps/atlas/bin/Release/NOTICE.txt in the portable ZIP.
+Ma Shan Zheng: apps/covenant/ui/fonts/OFL-Ma-Shan-Zheng.txt in source,
+程序文件/apps/covenant/ui/fonts/OFL-Ma-Shan-Zheng.txt in the portable ZIP.
+Bundled Python and packages: 程序文件/runtime/LICENSE.txt and
+程序文件/runtime/Lib/site-packages/*dist-info/ and their subdirectories.

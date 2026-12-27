@@ -1,0 +1,20 @@
+{
+  "concord": {
+    "battle": "56c44b04d49f8a8b712ec87a7c19149cce578827cddc77f0cf6402d7c44d2d65"
+  },
+  "sunlight": {
+    "battle": "85df9861ce8d0e644ce4dd6a00f7dd304f8f6568e202c3b2459d3105eb78bf9b"
+  },
+  "shackle": {
+    "battle": "ac59dbfc7d9588c3cbd4a4d8f2b6cdf4c153cda7ee780c383b8e4531a321d051"
+  },
+  "swordgrass": {
+    "battle": "f6e10a0a9bb3fc33ac10f8d34884b71e3b2fa4029419183bf214bb9e2a5042e9"
+  },
+  "tongue": {
+    "battle": "da74934f0a63e7b1803a96c99f1b84e4560a587f8744aa5d75602ddd32045497"
+  },
+  "dregs": {
+    "battle": "94de5defc5907a1bee45109a3a59bad8511a4b5e21d4012cac3ddc4127046fd0"
+  }
+}

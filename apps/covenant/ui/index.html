@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>{{APP_TITLE}}</title>
+<style>/* STYLE */</style>
+</head>
+<body>
+<div class="app">
+  <header class="masthead">
+    <div class="banner">
+      <h1>{{APP_TITLE}}</h1>
+      <div class="banner-utilities" role="group" aria-label="刷取设置">
+        <button class="button status-tone" id="farm-counts" data-tone="idle" disabled>
+          数量与目标 <span class="status-badge" id="farm-counts-badge">未设定</span>
+        </button>
+        <button class="button status-tone" id="environment-open" data-tone="idle" disabled>
+          环境检查 <span class="status-badge" id="environment-badge">未检查</span>
+        </button>
+      </div>
+      <div class="banner-actions">
+        <div id="farm-clock" class="farm-time-display" title="正式刷取与路线演示从启动到结束的累计用时">
+          <span>累计用时</span>
+          <strong id="farm-time">00:00:00</strong>
+        </div>
+        <button id="stop" class="button stop" disabled>停止 <kbd data-key="stop"></kbd></button>
+      </div>
+    </div>
+    <div class="masthead-controls">
+      <nav class="tabs" role="tablist" aria-label="工具页面">
+        <button id="tab-home" type="button" role="tab" aria-controls="home" aria-selected="true" disabled>刷取首页</button>
+        <button id="tab-materials" type="button" role="tab" aria-controls="materials" aria-selected="false" tabindex="-1" disabled>路线设置</button>
+        <button id="tab-demo" type="button" role="tab" aria-controls="demo" aria-selected="false" tabindex="-1" disabled>路线演示</button>
+      </nav>
+      <div class="tool-settings">
+        <button id="hotkeys-open" class="button" aria-haspopup="dialog" disabled>快捷键设置</button>
+        <label class="checkbox window-on-top" title="请将置顶窗口放在游戏画面外，避免遮住识别区域。">
+          <input id="window-on-top" type="checkbox" disabled>窗口置顶
+        </label>
+      </div>
+    </div>
+    <p id="shutdown-countdown" role="status" hidden></p>
+  </header>
+
+  <main class="workspace">
+    <div class="tasks">
+      <section id="home" class="panel task" role="tabpanel" aria-labelledby="tab-home">
+        <div class="section-title farm-heading">
+          <h2>誓约进度</h2>
+          <span id="farm-completed" aria-live="polite"></span>
+          <button class="button primary" id="farm-all" disabled><span id="farm-all-label">一键刷齐</span> <kbd id="farm-all-key"></kbd></button>
+        </div>
+        <button class="button" id="farm-pending" hidden>查看待核对记录</button>
+        <div class="farm-options">
+          <label class="farm-stop">
+            定时停止
+            <input id="farm-stop-minutes" type="number" min="0" max="99999" step="1" value="0"
+                   aria-describedby="farm-stop-hint" required disabled>
+            <span>分钟</span>
+          </label>
+          <span id="farm-stop-hint" class="sr-only">0 不限时</span>
+          <label class="checkbox" title="仅用于单刷，可手动或定时停止"><input id="unlimited-single" type="checkbox" disabled>单刷不限数量</label>
+        </div>
+        <div class="farm-power" role="group" aria-label="自动关机">
+          <label class="checkbox" title="全部目标达成并返回祭祀场后倒计时 60 秒"><input id="auto-shutdown" type="checkbox" disabled>刷齐后自动关机</label>
+          <div class="farm-stall" id="farm-stall">
+            <label class="checkbox">
+              <input id="auto-shutdown-on-stall" type="checkbox" aria-describedby="farm-stall-hint" disabled>异常自动关机
+            </label>
+            <label class="farm-stop">
+              <input id="farm-stall-minutes" type="number" min="1" max="99999" step="1" value="5"
+                     aria-label="异常关机等待分钟数" aria-describedby="farm-stall-hint" required disabled>
+              <span class="secondary">分钟无击杀</span>
+            </label>
+          </div>
+          <span class="secondary" id="farm-stall-hint" hidden></span>
+        </div>
+        <p id="farm-stop-countdown" class="farm-stop-countdown" hidden></p>
+        <p id="farm-hint" class="secondary hint"></p>
+        <p id="farm-manual" class="manual-hint" hidden></p>
+        <div id="farm-cards" class="farm-cards"></div>
+      </section>
+
+      <section id="materials" class="panel task" role="tabpanel" aria-labelledby="tab-materials" hidden>
+        <div class="section-title">
+          <h2>材料路线</h2><span id="material-total" aria-live="polite"></span>
+        </div>
+        <div id="material-list" class="material-list" role="group" aria-label="选择材料"></div>
+        <div class="reference material-reference">
+          <div>
+            <h3 id="material-location"></h3>
+            <p id="material-reference" class="monospace"></p>
+          </div>
+          <button id="material-choose" class="button" disabled>选已有录像</button>
+        </div>
+        <div class="route-draft location-warning" id="route-mismatch" hidden>
+          <p id="route-mismatch-note" role="status"></p>
+          <button id="route-rebind" class="button" disabled></button>
+        </div>
+        <div class="route-config">
+          <div class="route-choice" role="group" aria-label="已启用路线">
+            <button class="button" id="route-default" disabled>默认路线</button>
+            <button class="button" id="route-custom" disabled>自定义路线</button>
+          </div>
+          <label class="checkbox" title="自定义路线可关闭。关闭后自行准备武器、持握和法术。">
+            <input id="route-auto" type="checkbox" disabled><span id="route-auto-label">自动配装</span>
+          </label>
+        </div>
+        <div class="route-draft" id="route-draft" hidden>
+          <p id="route-draft-note"></p>
+          <button class="button" id="route-discard" disabled>放弃试录</button>
+        </div>
+        <p id="route-note" class="secondary" hidden></p>
+        <div id="material-actions" class="task-actions">
+          <button id="material-record" class="button primary" disabled>录一轮 <kbd data-key="record"></kbd></button>
+          <button id="material-run" class="button" disabled><span id="material-run-label">单次试跑</span> <kbd id="material-run-key" hidden></kbd></button>
+          <span id="material-geometry" class="secondary"></span>
+        </div>
+        <div id="material-attempt-actions" class="task-actions" hidden>
+          <div id="material-review" class="material-review" hidden>
+            <button id="material-pass" class="button primary" disabled>确认通过</button>
+            <button id="material-fail" class="button" disabled>标为未通过</button>
+          </div>
+          <button id="material-attempt" class="button" title="查看试跑日志与异常截图" disabled>打开试跑记录</button>
+        </div>
+        <p id="material-review-hint" class="secondary hint" hidden>打怪、拾取和回火正常就点「确认通过」，没掉材料也可以通过。要调整请按 <span data-key="record"></span> 重录。</p>
+        <p id="material-record-hint" class="secondary hint"></p>
+        <p id="material-setup-hint" class="secondary hint"></p>
+        <p id="material-detail" class="secondary hint" hidden></p>
+        <p class="secondary hint">营火已固定，传送由工具自动完成。自定义路线请从对应营火落地点开始录制。</p>
+        <details class="capture-stage route-advanced" id="material-advanced">
+          <summary><span>高级设置</span><span class="secondary">识别有误时再调整</span></summary>
+          <p class="secondary advanced-help" id="advanced-help">请用 1920×1080 的 PNG 游戏截图，不要裁剪。</p>
+          <section class="advanced-item" aria-labelledby="pickup-title">
+            <h3 id="pickup-title">拾取计数<span id="pickup-scope" class="setting-scope"></span></h3>
+            <p class="secondary" id="pickup-help">拾取后，等物品名和数量都显示再截图。</p>
+            <div class="sample-fields">
+              <label>从下往上第 <input id="sample-slot" type="number" value="1" min="1" max="5" required aria-describedby="pickup-help"> 行</label>
+              <label>该行数量 <input id="sample-quantity" type="number" value="1" min="1" max="999" required aria-describedby="pickup-help"></label>
+              <button class="button" id="sample-pickup" aria-describedby="pickup-title pickup-help advanced-help">更换拾取截图</button>
+            </div>
+          </section>
+          <section class="advanced-item" aria-labelledby="kill-title">
+            <div class="advanced-line">
+              <h3 id="kill-title">击杀计数<span id="kill-scope" class="setting-scope"></span></h3>
+              <button class="button" id="sample-kill" aria-describedby="kill-title kill-help advanced-help">添加击杀截图</button>
+            </div>
+            <p class="secondary" id="kill-help">换周目无需补图。若漏记，可截右下角出现「+魂数」的完整游戏画面，避开捡回自己灵魂的提示。</p>
+          </section>
+          <section class="advanced-item" aria-labelledby="coin-title">
+            <div class="advanced-line">
+              <h3 id="coin-title">生锈硬币<span class="setting-scope">六条路线共用</span><span id="coin-status" class="secondary"></span></h3>
+              <button class="button" id="choose-coin" aria-describedby="coin-title coin-help advanced-help" disabled>选择硬币截图</button>
+            </div>
+            <p class="secondary" id="coin-help">选中硬币，等左下角显示图标和数量后截图。</p>
+          </section>
+          <div class="advanced-item advanced-line">
+            <span class="secondary">换错截图了？可单独恢复。</span>
+            <button class="button" id="sample-reset" aria-haspopup="dialog" disabled>恢复默认识别样本</button>
+          </div>
+        </details>
+      </section>
+      <section id="demo" class="panel task" role="tabpanel" aria-labelledby="tab-demo" hidden>
+        <div class="section-title">
+          <h2>路线演示</h2><span id="demo-count" aria-live="polite"></span>
+        </div>
+        <div id="demo-controls">
+          <div class="task-actions">
+            <button id="demo-start" class="button primary" disabled><span id="demo-start-label">开始演示</span> <kbd id="demo-start-key"></kbd></button>
+            <button id="demo-settings" class="button" type="button" hidden>去路线设置</button>
+          </div>
+          <p id="demo-hint" class="hint secondary"></p>
+        </div>
+        <p id="demo-retry" role="status" aria-atomic="true" hidden>敌人的ai存在<b>随机性</b>，<span>回放操作也偶尔会因为<b>延迟</b>而微小变化，</span><strong>偶尔失误很正常，<span>正在自动重试。</span></strong></p>
+        <p id="demo-manual" class="manual-hint" hidden></p>
+        <div id="demo-routes" class="demo-routes" role="group" aria-label="选择要演示的路线"></div>
+      </section>
+    </div>
+
+    <aside class="panel diagnostics" aria-labelledby="diag-title">
+      <div class="section-title diagnostic-heading">
+        <h2 id="diag-title">运行诊断</h2>
+        <button id="all" class="button" disabled>全部记录</button>
+      </div>
+      <button id="route-location-check" class="button location-check" hidden></button>
+      <section id="current" class="current" data-tone="idle" role="status">
+        <div class="status-heading"><i aria-hidden="true"></i><strong id="state">正在连接</strong></div>
+        <p id="step"></p>
+        <p id="progress" class="monospace" hidden></p>
+        <p id="farm-stall-status" class="farm-stop-countdown" hidden></p>
+      </section>
+
+      <section id="route-repairs" class="route-repairs" aria-labelledby="repair-title" hidden>
+        <h3 id="repair-title">如何处理</h3>
+        <ul id="repair-list"></ul>
+      </section>
+
+      <section id="route-notices" class="route-notices" aria-labelledby="notice-title" hidden>
+        <h3 id="notice-title">本次提示</h3>
+        <ul id="notice-list" aria-live="polite"></ul>
+      </section>
+
+      <section class="log-section" id="log-section" aria-labelledby="log-title" hidden>
+        <h3 id="log-title">运行日志</h3>
+        <div class="log-scroll" id="log-scroll" tabindex="0">
+          <ol id="log"></ol>
+        </div>
+      </section>
+
+      <section id="records" class="records" aria-label="记录文件" hidden>
+        <p id="path" class="monospace" hidden></p>
+        <div class="record-actions">
+          <button id="directory" class="button" disabled>本次目录</button>
+          <button id="image" class="button" disabled>最新截图</button>
+        </div>
+      </section>
+    </aside>
+  </main>
+</div>
+<dialog id="farm-dialog" aria-labelledby="count-title" aria-describedby="count-description">
+  <form id="farm-count-form">
+    <header class="dialog-header">
+      <div class="count-toolbar">
+        <h2 id="count-title">数量与目标</h2>
+        <button type="button" class="button" id="farm-preset" title="恢复六种誓约的成就目标">恢复目标</button>
+        <button type="button" class="button" id="farm-achievement" hidden title="按缺失奖励设为 10 或 30，奖励已齐则设为 0，待核对时保留目标">只补缺失成就</button>
+        <button type="button" class="button" id="farm-import" title="由 Windows 复制，只解析校验后的备份">从存档核对</button>
+      </div>
+      <div id="inventory-status" hidden>
+        <select id="inventory-players" aria-label="选择角色" required disabled></select>
+        <span id="inventory-stamp" class="secondary"></span>
+      </div>
+      <p id="count-description" class="secondary"></p>
+    </header>
+    <div class="count-scroll"><table class="farm-count-table">
+      <thead>
+        <tr><th scope="col">誓约物</th><th scope="col">背包</th><th scope="col">仓库</th>
+          <th scope="col">已献</th><th scope="col" title="累计数量，填 0 跳过">目标</th><th scope="col">还差</th></tr>
+      </thead>
+      <tbody id="farm-count-body"></tbody>
+    </table></div>
+    <p id="inventory-error" role="alert" hidden></p>
+    <p id="farm-legacy-hint" class="secondary" hidden></p>
+    <label id="farm-reconcile-row" class="checkbox" hidden><input id="farm-reconcile" type="checkbox">已按背包核对中断前的拾取</label>
+    <footer class="dialog-actions">
+      <button type="button" class="button" id="farm-zero" hidden>空白已献填 0</button>
+      <button type="button" class="button" id="farm-count-cancel">取消</button>
+      <button type="submit" id="farm-count-save" class="button primary">保存</button>
+    </footer>
+  </form>
+</dialog>
+<dialog id="hotkey-dialog" aria-labelledby="hotkey-title">
+  <header class="dialog-header">
+    <h2 id="hotkey-title">快捷键设置</h2>
+    <p class="secondary">点选一项后按键，可搭配 Ctrl、Alt、Shift。只修改工具指令，原录像保持不变。</p>
+  </header>
+  <div class="hotkey-grid">
+    <section>
+      <h3>刷取首页</h3><div id="hotkeys-home"></div>
+      <h3>路线演示</h3><div id="hotkeys-demo"></div>
+    </section>
+    <section>
+      <h3>路线设置</h3><div id="hotkeys-materials"></div>
+      <div id="hotkeys-capture"></div>
+      <h3>全部任务</h3><div id="hotkeys-global"></div>
+    </section>
+  </div>
+  <footer class="hotkey-footer">
+    <p id="hotkey-status" class="secondary" role="status"></p>
+    <div class="dialog-actions">
+      <button id="hotkey-reset" class="button">恢复默认</button>
+      <button id="hotkey-cancel" class="button">取消</button>
+      <button id="hotkey-save" class="button primary">保存</button>
+    </div>
+  </footer>
+</dialog>
+<dialog id="sample-dialog" aria-labelledby="sample-title" aria-describedby="sample-description">
+  <header class="dialog-header">
+    <h2 id="sample-title">恢复默认识别样本</h2>
+    <p class="secondary" id="sample-description">只恢复勾选项。原图、录像和刷取进度都会保留。</p>
+  </header>
+  <div class="sample-options">
+    <fieldset>
+      <legend id="sample-target"></legend>
+      <label class="checkbox"><input type="checkbox" value="pickup" checked>拾取计数</label>
+      <label class="checkbox"><input type="checkbox" value="kill" checked>击杀计数</label>
+    </fieldset>
+    <fieldset>
+      <legend>六条路线共用</legend>
+      <label class="checkbox"><input type="checkbox" value="coin">生锈硬币</label>
+    </fieldset>
+  </div>
+  <form method="dialog" class="dialog-actions">
+    <button class="button" autofocus>取消</button>
+    <button type="button" class="button primary" id="sample-apply">确认恢复</button>
+  </form>
+</dialog>
+<dialog id="environment-dialog" aria-labelledby="environment-title">
+  <header class="dialog-header">
+    <h2 id="environment-title">环境检查</h2>
+    <p class="secondary">请在安全处检查。只核对已启用路线的开局配装，手动路线仅检查游戏状态和公共道具。</p>
+  </header>
+  <div class="environment-body">
+    <div class="stage-heading">
+      <h3>检查范围</h3>
+      <div class="route-choice">
+        <button class="button" id="environment-all">全选</button>
+        <button class="button" id="environment-one">仅当前路线</button>
+      </div>
+    </div>
+    <div id="environment-scope" role="group" aria-label="选择要检查的路线"></div>
+    <p id="environment-status" class="secondary status-tone" data-tone="idle" role="status"></p>
+    <dl id="environment-results" class="environment-results"></dl>
+  </div>
+  <form method="dialog" class="dialog-actions">
+    <button class="button">关闭</button>
+    <button type="button" class="button primary" id="environment-start">开始检查</button>
+  </form>
+</dialog>
+<script>/* SCRIPT */</script>
+</body>
+</html>
