@@ -47,13 +47,44 @@ class WindowFrameTests(unittest.TestCase):
         with self.assertRaisesRegex(WindowFrameError, "已关闭"):
             source.grab(None)
 
-    def test_desktop_fallback_only_on_startup(self):
+    def test_stop_or_obstruction_during_initialization_never_falls_back_to_desktop(self):
+        with patch("game_frames.WindowFrameSource") as factory, patch("mss.mss") as desktop:
+            stopped = Event()
+            def cancel(flag):
+                flag.set()
+                raise WindowFrameError("已取消")
+            factory.return_value.start.side_effect = cancel
+            with self.assertRaisesRegex(WindowFrameError, "取消"):
+                with open_game_screen(self.info, stopped):
+                    self.fail("cancelled startup selected desktop capture")
+            desktop.assert_not_called()
+
+    def test_a_covered_desktop_cannot_be_used_even_if_initialization_failed(self):
+        with patch("game_frames.WindowFrameSource") as factory, patch("mss.mss") as desktop, \
+                patch("ctypes.WinDLL") as windows:
+            factory.return_value.start.side_effect = ImportError("capture missing")
+            user = windows.return_value
+            user.GetForegroundWindow.return_value = self.info.hwnd
+            user.IsIconic.return_value = False
+            user.WindowFromPoint.return_value = 777
+            user.GetAncestor.return_value = 777
+            with self.assertRaisesRegex(WindowFrameError, "遮挡"):
+                with open_game_screen(self.info, Event()):
+                    self.fail("accepted pixels from another window")
+            desktop.assert_not_called()
+
+    @patch("game_frames.DesktopGuard.visible", return_value=True)
+    def test_desktop_fallback_only_on_startup(self, visible):
         with patch("game_frames.WindowFrameSource") as factory, patch("mss.mss") as mss:
             source = factory.return_value
             source.start.side_effect = WindowFrameError("未收到首帧")
             with open_game_screen(self.info, Event()) as (screen, description):
-                self.assertIs(screen, mss.return_value.__enter__.return_value)
+                frame = screen.grab(None)
+                self.assertIs(frame, mss.return_value.__enter__.return_value.grab.return_value)
                 self.assertIn("桌面截图", description)
+                visible.side_effect = [True, False]
+                with self.assertRaisesRegex(WindowFrameError, "遮挡"):
+                    screen.grab(None)
             source.close.assert_called_once()
             mss.reset_mock()
 

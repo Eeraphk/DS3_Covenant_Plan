@@ -6,6 +6,7 @@ from ctypes import wintypes
 import json
 from pathlib import Path
 import queue
+import secrets
 import threading
 import time
 
@@ -67,7 +68,8 @@ def render_document():
 
 
 class WebBridge:
-    def __init__(self, controller, folder_dialog):
+    def __init__(self, controller, folder_dialog, *, desktop=False, on_ready=None,
+                 startup_cancelled=None, on_progress=None):
         self._controller = controller
         self._folder_dialog = folder_dialog
         self._commands = queue.Queue()
@@ -76,13 +78,27 @@ class WebBridge:
         self._started = threading.Event()
         self._loop_error = None
         self._published = (0, controller.snapshot())
+        self._startup_id = secrets.token_hex(16)
+        self._delivered = None
+        self._rendered = threading.Event()
+        self._visible = threading.Event()
+        self._minimized = threading.Event()
+        self._background = False
+        self._last_render = None
+        self._desktop = desktop
+        self._on_ready = on_ready
+        self._startup_cancelled = startup_cancelled
+        self._progress = on_progress
         self._window = None
         self._atlas_inbox = None
 
     def options(self):
+        if self._progress:
+            self._progress(4)
         width, height, dpi = GEOMETRY
         return {
             "geometry": f"{width}×{height} / DPI {dpi}",
+            "startupId": self._startup_id,
             "materialClipSeconds": MATERIAL_CLIP_SECONDS,
             "captureCountdownSeconds": CAPTURE_COUNTDOWN_SECONDS,
             "switchAfterSeconds": SWITCH_AFTER_SECONDS,
@@ -90,24 +106,83 @@ class WebBridge:
             "hotkeys": hotkey_options(),
         }
 
-    def poll_state(self, revision):
+    def poll_state(self, revision, background=False):
         current, state = self._published
+        if self._rendered.is_set() and type(revision) is int and revision == self._delivered:
+            self._last_render = time.monotonic()
+            self._background = background is True
         if revision != current:
+            if self._progress and self._delivered is None:
+                self._progress(5)
+            self._delivered = current
             return {"revision": current, "state": state}
         return None
 
+    def ready(self, token, revision):
+        if (self._close_requested.is_set() or token != self._startup_id
+                or type(revision) is not int or revision != self._delivered):
+            return False
+        self._last_render = time.monotonic()
+        self._rendered.set()
+        return True
+
     def command(self, action, value=None):
-        if not self._close_requested.is_set():
+        if not self._close_requested.is_set() and (not self._desktop or self._rendered.is_set()):
+            if action == "stop":
+                self._controller.interrupt()
+                self._commands = queue.Queue()
+                return
             self._commands.put((action, value))
+
+    def _shown(self):
+        self._visible.set()
+        if self._progress:
+            self._progress(3)
 
     def _attach(self, window):
         self._window = window
         window.events.closing += self._closing
+        if self._desktop:
+            window.events.shown += self._shown
+            window.events.before_show += self._watch_webview
+            if hasattr(window.events, "minimized"):
+                window.events.minimized += self._minimized.set
+                window.events.restored += self._minimized.clear
+                window.events.maximized += self._minimized.clear
+
+    def _page_failed(self, reason):
+        if not self._close_requested.is_set():
+            self._loop_error = RuntimeError("WebView2 " + reason)
+            self._closing()
+
+    def _watch_webview(self, window):
+        # before_show runs on the WinForms thread, before the first navigation.
+        view = getattr(getattr(window, "native", None), "webview", None)
+        if view is None:
+            return
+
+        def process_failed(sender, args):
+            kind = str(args.ProcessFailedKind)
+            if kind in ("BrowserProcessExited", "RenderProcessExited", "RenderProcessUnresponsive"):
+                self._page_failed(kind)
+
+        def initialized(sender, args):
+            if not args.IsSuccess:
+                self._page_failed("初始化失败")
+                return
+            sender.CoreWebView2.ProcessFailed += process_failed
+
+        core = view.CoreWebView2
+        if core is None:
+            view.CoreWebView2InitializationCompleted += initialized
+        else:
+            core.ProcessFailed += process_failed
 
     def _closing(self):
         if self._ready_to_close.is_set():
             return True
         self._close_requested.set()
+        self._controller.interrupt()
         return False
 
     def _apply_window_on_top(self, enabled):
@@ -123,6 +198,8 @@ class WebBridge:
 
     def _dispatch(self, action, value):
         controller = self._controller
+        if action in ("farm_sample", "restore_samples", "choose_material_reference", "choose_coin") and not controller.images_available:
+            return
         if action == "farm_start" and (value is None or isinstance(value, str)):
             controller.arm_campaign(value)
         elif action == "hotkeys_open":
@@ -209,14 +286,47 @@ class WebBridge:
             if controller.idle:
                 controller.open_record(value)
 
+    def _wait_for_page(self):
+        if not self._desktop:
+            return
+        while not (self._rendered.is_set() and self._visible.is_set()):
+            if self._startup_cancelled and self._startup_cancelled():
+                self._close_requested.set()
+                return
+            if self._close_requested.wait(.05):
+                return
+        if self._close_requested.is_set():
+            return
+        if self._on_ready and self._on_ready() is False:
+            self._close_requested.set()
+            return
+        threading.Thread(target=self._watch_page, name="PageWatch", daemon=True).start()
+        self._controller.activate_devices()
+        try:
+            from atlas_inbox import AtlasInbox
+            self._atlas_inbox = AtlasInbox()
+        except (ImportError, OSError, ValueError):
+            self._controller.message("图鉴联动不可用", "可在数量与目标中手动核对库存。", "warning")
+
+    def _watch_page(self):
+        # Hidden Chromium tabs may run timer callbacks only once a minute.
+        while not self._close_requested.wait(.4):
+            grace = 120 if self._minimized.is_set() or self._background else 20
+            if self._last_render is not None and time.monotonic() - self._last_render > grace:
+                self._page_failed("界面长时间未响应")
+                return
+
     def _run(self):
         self._started.set()
         try:
+            self._wait_for_page()
             while True:
                 if self._close_requested.is_set():
                     if not self._controller.closing:
                         self._controller.close()
                 else:
+                    if self._desktop:
+                        self._controller.check_input()
                     self._process_commands()
                     if self._atlas_inbox is not None:
                         self._atlas_inbox.poll(self._controller, self._window)
@@ -233,6 +343,7 @@ class WebBridge:
             self._loop_error = exc
             self._controller.stop_and_join()
         finally:
+            self._close_requested.set()
             self._ready_to_close.set()
             self._window.destroy()
 
@@ -244,7 +355,7 @@ class WebBridge:
                 break
             try:
                 self._dispatch(action, value)
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 self._controller.message("操作失败", str(exc), "error")
 
     def _cleanup(self):
@@ -252,11 +363,31 @@ class WebBridge:
             self._controller.close()
             self._controller.tick()
         elif not self._ready_to_close.is_set():
-            self._close_requested.set()
-            self._ready_to_close.wait()
+            self._closing()
+            if not self._ready_to_close.wait(8):
+                # The UI loop may already be gone. Retain the process mutex until cleanup.
+                import sys
+                from launcher import log_failure, notify
+                log_failure(TimeoutError(), "shutdown_wait", "--from-atlas" in sys.argv, "--startup-retry" in sys.argv)
+                threading.Thread(target=notify, args=("已请求停止，仍在等待安全退出。请不要重复启动。", False),
+                                 daemon=True).start()
+                while not self._ready_to_close.wait(.5):
+                    self._controller.interrupt()
 
 
 def dark_title_bar(window):
+    # The portable WebView2 process is pythonw.exe. Use the same icon as the
+    # launcher instead of Python's icon on the title bar and taskbar.
+    if len(UI.parents) >= 4 and UI.parents[2].name == "程序文件":
+        try:
+            from System.Drawing import Icon
+            entry = UI.parents[3] / "启动誓约胜利之剑.exe"
+            if entry.is_file():
+                icon = Icon.ExtractAssociatedIcon(str(entry))
+                if icon is not None:
+                    window.native.Icon = icon
+        except Exception:
+            pass  # The icon is optional and must not prevent the window opening.
     try:
         handle = window.native.Handle.ToInt64()
         enabled = ctypes.c_int(1)
@@ -271,12 +402,13 @@ def dark_title_bar(window):
         pass
 
 
-def launch_web(dpi_mode, recording_tab, *, on_shown=None):
+def launch_web(dpi_mode, recording_tab, *, on_shown=None, startup_cancelled=None, on_progress=None):
     import webview
 
     document = render_document()
-    controller = LaunchController(dpi_mode, recording_tab)
-    bridge = WebBridge(controller, webview.FileDialog.FOLDER)
+    controller = LaunchController(dpi_mode, recording_tab, defer_devices=True)
+    bridge = WebBridge(controller, webview.FileDialog.FOLDER, desktop=True, on_ready=on_shown,
+                       startup_cancelled=startup_cancelled, on_progress=on_progress)
     renderer = None
 
     def initialized(selected):
@@ -293,15 +425,10 @@ def launch_web(dpi_mode, recording_tab, *, on_shown=None):
         if window is None:
             raise RuntimeError("无法创建 WebView2 窗口。")
         bridge._attach(window)
-        from atlas_inbox import AtlasInbox
-        try:
-            bridge._atlas_inbox = AtlasInbox()
-        except OSError:
-            controller.message("图鉴联动不可用", "可在数量与目标中手动核对库存。", "warning")
         window.events.initialized += initialized
         window.events.before_show += dark_title_bar
-        if on_shown is not None:
-            window.events.shown += on_shown
+        if on_progress:
+            on_progress(2)
         webview.start(bridge._run, gui="edgechromium", debug=False)
         if bridge._loop_error is not None:
             raise bridge._loop_error

@@ -23,6 +23,7 @@ let lastRepairs = "";
 let pendingSampleRepair = null;
 let lastEnvironmentRows = "";
 let initialized = false;
+let starting = false;
 let uiOptions;
 const hotkeyDialog = byId("hotkey-dialog");
 const shortcutRows = new Map();
@@ -40,10 +41,16 @@ function connectionIssue(message) {
   display("step", message);
 }
 
+let commandGeneration = 0;
 function send(action, value = null) {
   if (!bridge) return;
+  if (action === "stop") {
+    commandGeneration += 1;
+    commandQueue = Promise.resolve();
+  }
+  const generation = commandGeneration;
   commandQueue = commandQueue
-    .then(() => bridge.command(action, value))
+    .then(() => generation === commandGeneration ? bridge.command(action, value) : undefined)
     .catch(() => connectionIssue("无法提交操作。" + stopHelp()));
 }
 
@@ -316,7 +323,7 @@ function renderAdvanced(state, selected) {
     byId("sample-quantity").value = "1";
   }
   for (const id of ["sample-slot", "sample-quantity", "sample-pickup", "sample-kill", "choose-coin", "sample-reset"]) {
-    disable(id, !state.idle);
+    disable(id, !state.idle || state.imagesAvailable === false);
   }
   display("coin-status", state.coinReference ? "已配置" : "未配置");
   byId("coin-status").title = state.coinReference;
@@ -375,9 +382,9 @@ function renderMaterials(state) {
   display("material-run-label", state.materialArmed ? "切回游戏按" : "单次试跑");
   display("material-run-key", state.startKey);
   byId("material-run-key").hidden = false;
-  disable("material-choose", !state.idle);
-  disable("material-record", !state.idle);
-  disable("material-run", !state.idle || !selected.available);
+  disable("material-choose", !state.idle || state.imagesAvailable === false);
+  disable("material-record", !state.idle || !!state.deviceIssue);
+  disable("material-run", !state.idle || !!state.deviceIssue || !selected.available);
   byId("material-attempt").hidden = !selected.hasAttempt;
   disable("material-attempt", !state.idle || !selected.hasAttempt);
   disable("material-pass", !state.idle || !pending || !selected.available);
@@ -413,7 +420,7 @@ function renderEnvironment(state) {
   const badge = {idle: "未检查", active: "检查中", success: part ? `已查${checked.length}条` : done, warning: "请核对"}[tone];
   byId("environment-open").dataset.tone = tone;
   display("environment-badge", badge);
-  disable("environment-open", !state.idle);
+  disable("environment-open", !state.idle || !!state.deviceIssue);
   if (!byId("environment-dialog").open) return;
   for (const route of state.materialRoutes) {
     if (!environmentInputs.has(route.id)) {
@@ -438,7 +445,7 @@ function renderEnvironment(state) {
   disable("environment-all", !state.idle);
   disable("environment-one", !state.idle);
   byId("environment-status").dataset.tone = changed ? "idle" : tone;
-  disable("environment-start", !state.idle || !scope.length);
+  disable("environment-start", !state.idle || !!state.deviceIssue || !scope.length);
   display("environment-status", running ? report.step : !scope.length ? "请至少选择一条路线。"
     : changed || !rows.length ? `开始后请在 8 秒内切回游戏。按 ${state.keys.stop} 可停止。`
       : tone === "success" ? `已检查 ${scope.length} 条路线。手动配装的项目请自行确认。`
@@ -486,9 +493,9 @@ function renderFarm(state) {
   display("farm-stop-countdown", state.farmStopSeconds === null ? ""
     : `定时停止还剩 ${formatDuration(state.farmStopSeconds)}`);
   byId("auto-shutdown").checked = state.autoShutdown;
-  disable("auto-shutdown", false);
+  disable("auto-shutdown", !!state.readOnly);
   byId("auto-shutdown-on-stall").checked = state.autoShutdownOnStall === true;
-  disable("auto-shutdown-on-stall", false);
+  disable("auto-shutdown-on-stall", !!state.readOnly);
   const stallMinutes = byId("farm-stall-minutes");
   stallMinutes.disabled = !state.idle || state.stallWaitSeconds != null;
   if (stallMinutes !== document.activeElement) stallMinutes.value = state.farmStallMinutes;
@@ -526,7 +533,7 @@ function renderFarm(state) {
   display("farm-hint", hint);
   byId("farm-hint").hidden = !hint;
   manualHint("farm-manual", state.materialRoutes);
-  disable("farm-all", !state.idle || completed === 6);
+  disable("farm-all", !state.idle || !!state.deviceIssue || completed === 6);
   disable("farm-counts", !state.idle);
   byId("farm-pending").hidden = !pending;
   for (const row of state.farmCounts) {
@@ -570,7 +577,7 @@ function renderFarm(state) {
     progress.title = row.remaining === null ? "" : `背包 ${row.bag} · 仓库 ${row.box} · 已献 ${row.offered}`;
     rate.hidden = !row.kills;
     rate.textContent = row.kills ? `爆率 ${(100 * row.drops / row.kills).toFixed(1)}% · ${row.drops}/${row.kills}` : "";
-    button.disabled = !state.idle || (!state.unlimitedSingle && row.remaining === 0);
+    button.disabled = !state.idle || !!state.deviceIssue || (!state.unlimitedSingle && row.remaining === 0);
   }
   renderCounts(state);
 }
@@ -637,7 +644,7 @@ function renderDemo(state) {
   display("demo-start-label", state.demoArmed ? "等待启动" : "开始演示");
   display("demo-start-key", state.keys.demo);
   manualHint("demo-manual", state.materialRoutes.filter(row => selected.has(row.id)));
-  disable("demo-start", !state.idle || selected.size === 0);
+  disable("demo-start", !state.idle || !!state.deviceIssue || selected.size === 0);
   byId("demo-settings").hidden = readyCount === demoCards.size;
   disable("demo-settings", !state.idle);
   display("demo-hint", state.demoArmed ? campaignCountdown(state) : !readyCount
@@ -954,7 +961,7 @@ function render(state) {
   }
   disable("stop", !state.canStop);
   byId("window-on-top").checked = state.windowOnTop;
-  disable("window-on-top", false);
+  disable("window-on-top", !!state.readOnly);
 
   renderMaterials(state);
   showLocationCheck(state);
@@ -962,9 +969,9 @@ function render(state) {
   renderTimer(state);
   renderDemo(state);
 
-  byId("current").dataset.tone = state.tone;
-  display("state", state.state);
-  display("step", state.step);
+  byId("current").dataset.tone = state.deviceIssue ? "warning" : state.tone;
+  display("state", state.readOnly ? "只读模式" : state.deviceIssue ? "操作暂不可用" : state.state);
+  display("step", state.deviceIssue || state.step);
   display("progress", state.progress);
   byId("progress").hidden = !state.progress;
   renderRepairs(state);
@@ -1064,18 +1071,22 @@ for (const element of [masthead, utilities, quantityButton, demoTab, clock]) {
 }
 
 async function start() {
-  if (initialized) return;
-  initialized = true;
+  if (starting || initialized) return;
+  starting = true;
   bridge = window.pywebview.api;
   try {
     const options = await bridge.options();
     configure(options);
     async function poll() {
       try {
-        const update = await bridge.poll_state(revision);
+        const update = await bridge.poll_state(revision, document.hidden === true);
         if (update) {
           render(update.state);
           revision = update.revision;
+          if (!initialized) {
+            initialized = await bridge.ready(options.startupId, revision);
+            if (!initialized) throw new Error("未能确认首屏状态");
+          }
         }
       } catch {
         connectionIssue("无法刷新状态。" + stopHelp());
@@ -1091,5 +1102,6 @@ async function start() {
 window.addEventListener("pywebviewready", start);
 if (window.pywebview?.api) start();
 window.setTimeout(() => {
-  if (!initialized) connectionIssue("未连接到本地程序。请关闭后重新打开。");
+  if (!initialized) connectionIssue(uiOptions ? "读取首屏状态超时。请检查启动窗口。" :
+    starting ? "读取设置超时。请检查启动窗口。" : "未连接到本地程序。请检查启动窗口。");
 }, 6000);

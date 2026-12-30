@@ -290,13 +290,15 @@ namespace EmberAtlas
             if(sending) return;
             sending=true;
             SwordOpen.IsEnabled=Scan.IsEnabled=Slots.IsEnabled=ItemFarm.IsEnabled=ToSword.IsEnabled=false;
-            SetMessage("正在打开誓约胜利之剑…");
+            SetMessage("正在打开誓约胜利之剑… 如有启动提示，请先处理。");
             try
             {
                 byte[] message=SwordLink.Request(route==""?null:Current,detectedAt,route);
                 int result=await Task.Run(()=>SwordLink.Deliver(message,delivery.Token));
                 SetMessage(result==2?(route==""?"已打开誓约胜利之剑":"已带入 "+Current.Name+" 的库存预览，确认后才更新。"):
                     result==3?"刷取工具正在执行任务，请在空闲时重试。":
+                    result==6?"已取消启动，库存未更改。":
+                    result==7?"启动修复未完成，请查看启动检查结果。":
                     result==5?"刷取工具已有未保存的编辑，请处理后重试。":"刷取工具未接受预览，请核对版本。");
             }
             catch(OperationCanceledException) {}

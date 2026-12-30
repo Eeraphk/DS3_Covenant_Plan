@@ -132,6 +132,11 @@ namespace EmberAtlas
         [STAThread]
         public static int Main(string[] args)
         {
+            if(args.Length==3 && args[0]=="--item-icon")
+            {
+                ItemIcon(args[1],args[2]);
+                return 0;
+            }
             if (args.Length==1 && args[0]=="--mock-preview")
             {
                 var roster=Reader.Read(Fixture(true),CancellationToken.None);

@@ -32,6 +32,7 @@ class WindowRecordingTests(TestCase):
         self.close = stack.enter_context(patch.object(game_frames.WindowFrameSource, "close", autospec=True))
         self.grab = stack.enter_context(patch.object(game_frames.WindowFrameSource, "grab", autospec=True))
         self.desktop = stack.enter_context(patch("mss.mss"))
+        self.coverage = stack.enter_context(patch("game_frames.DesktopGuard.visible", return_value=True))
         self.info = capture.WindowInfo(101, 123, -200, 90, 1920, 1080)
         self.frame = np.full((1080, 1920, 4), (26, 98, 168, 255), dtype=np.uint8)
         self.events = []
@@ -101,6 +102,40 @@ class WindowRecordingTests(TestCase):
         self.assertEqual(result["meta"]["metadata"]["capture_source"], "desktop")
         self.assertTrue(any("无遮挡" in v for k, v in self.events if k == "status"))
         desktop.grab.assert_called_once_with({"left": -200, "top": 90, "width": 1920, "height": 1080})
+
+    def test_short_of_two_gib_does_not_start_a_new_recording(self):
+        with patch("capture.shutil.disk_usage", return_value=Mock(free=2*capture.MIN_FREE_BYTES - 1)):
+            self.rec.run("capture", {"material_route_id": "dregs"})
+        kind, result = self.events[-1]
+        self.assertEqual(kind, "done")
+        self.assertIsNone(result["path"])
+        self.assertIn("2 GiB", result["error"])
+        self.open.assert_not_called()
+        self.rec.input_listener.tick.assert_not_called()
+        self.assertFalse(list(capture.DATA.iterdir()))
+
+    def test_below_one_gib_during_capture_never_publishes_a_complete_route(self):
+        free = [Mock(free=3*capture.MIN_FREE_BYTES), Mock(free=capture.MIN_FREE_BYTES - 1)]
+        with patch("capture.shutil.disk_usage", side_effect=free):
+            result = self.record()
+        self.assertNotEqual(result["meta"]["status"], "complete")
+        self.assertEqual(result["meta"]["counts"]["frame"], 0)
+        self.assertFalse(result["meta"]["video_verified"])
+        self.grab.assert_not_called()
+
+    def test_failed_codec_readback_never_arms_a_real_recording(self):
+        self.target = 1
+        def next_frame(screen, area):
+            screen.last_grab_ns = time.perf_counter_ns()
+            return self.frame
+        self.grab.side_effect = next_frame
+        with patch.object(cv, "VideoCapture") as decoder:
+            decoder.return_value.isOpened.return_value = False
+            result = self.record()
+        self.rec.input_listener.tick.assert_not_called()
+        self.assertIn("编码", result["error"])
+        self.assertIsNone(result["path"])
+        self.assertEqual(list(capture.DATA.iterdir()), [])
 
     def test_manual_stop_during_startup_never_arms(self):
         self.open.side_effect = lambda *_: self.rec.stop()

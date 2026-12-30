@@ -104,7 +104,7 @@ class WindowFrameSource:
                 raise WindowFrameError("未收到魂3窗口的第一帧。")
         self.grab(None)
 
-    def grab(self, _region):
+    def current_frame(self):
         latest = self.latest
         if self.closed.is_set():
             raise WindowFrameError("游戏窗口采集已关闭。")
@@ -113,7 +113,10 @@ class WindowFrameSource:
         received_ns, pixels = latest
         if time.perf_counter_ns() - received_ns > MAX_FRAME_AGE_NS:
             raise WindowFrameStale("游戏窗口画面暂未更新。")
-        self.last_grab_ns = received_ns
+        return received_ns, pixels
+
+    def grab(self, _region):
+        self.last_grab_ns, pixels = self.current_frame()
         return pixels
 
     def close(self):
@@ -145,6 +148,89 @@ def observe_frames(game, predicate, seconds, stable, interval=.11):
     return None
 
 
+class DesktopGuard:
+    """Only desktop fallback needs to inspect which windows cover the game."""
+    def __init__(self, info):
+        self.info = info
+        user = self.user = ctypes.WinDLL("user32", use_last_error=True)
+        user.GetForegroundWindow.restype = wintypes.HWND
+        user.WindowFromPoint.argtypes = (wintypes.POINT,)
+        user.WindowFromPoint.restype = wintypes.HWND
+        user.GetAncestor.argtypes = user.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+        user.GetAncestor.restype = user.GetWindow.restype = wintypes.HWND
+        user.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+        user.IsWindowVisible.argtypes = user.IsIconic.argtypes = (wintypes.HWND,)
+
+    def visible(self):
+        user, area = self.user, self.info
+        if user.GetForegroundWindow() != area.hwnd or user.IsIconic(area.hwnd):
+            return False
+        for x in (area.x, area.x + area.width - 1, area.x + area.width // 2):
+            for y in (area.y, area.y + area.height - 1, area.y + area.height // 2):
+                at = user.WindowFromPoint(wintypes.POINT(x, y))
+                if at != area.hwnd and (not at or user.GetAncestor(at, 2) != area.hwnd):
+                    return False
+        # Small topmost overlays can fall between all sample points.
+        hwnd = area.hwnd
+        rect = wintypes.RECT()
+        for _ in range(256):
+            hwnd = user.GetWindow(hwnd, 3)  # GW_HWNDPREV
+            if not hwnd:
+                return True
+            if not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd):
+                continue
+            if not user.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return False
+            if (rect.left < area.x + area.width and rect.right > area.x
+                    and rect.top < area.y + area.height and rect.bottom > area.y):
+                return False
+        return False
+
+
+class DesktopFrames:
+    def __init__(self, guard, desktop, stopped, monitor=None):
+        self.guard = guard
+        self.desktop = desktop
+        self.stopped = stopped
+        self.monitor = monitor or self
+        self.latest = None
+
+    def check(self):
+        if not self.guard.visible():
+            self.stopped.set()
+            raise WindowFrameError("游戏画面有遮挡或已失去前台，已停止桌面采集。")
+
+    def grab(self, region):
+        self.check()
+        started = time.perf_counter_ns()
+        frame = self.desktop.grab(region)
+        self.check()
+        self.monitor.latest = (started, frame)
+        return frame
+
+    def current_frame(self):
+        self.check()
+        sample = self.monitor.latest
+        if sample is None or time.perf_counter_ns() - sample[0] > MAX_FRAME_AGE_NS:
+            info = self.guard.info
+            self.grab({"left": info.x, "top": info.y, "width": info.width, "height": info.height})
+            sample = self.monitor.latest
+        if time.perf_counter_ns() - sample[0] > MAX_FRAME_AGE_NS:
+            raise WindowFrameStale("桌面画面获取超时。")
+        return sample
+
+
+@contextmanager
+def open_desktop(info, stopped, monitor=None):
+    import mss
+
+    guard = DesktopGuard(info)
+    if stopped.is_set() or not guard.visible():
+        raise WindowFrameError("游戏窗口未在前台、超出屏幕或有遮挡，无法使用桌面截图。")
+    with mss.mss() as desktop:
+        yield DesktopFrames(guard, desktop, stopped, monitor)
+
+
 @contextmanager
 def open_game_screen(info, stopped):
     source = None
@@ -156,9 +242,9 @@ def open_game_screen(info, stopped):
             if source is not None:
                 source.close()
                 source = None
-            import mss
-
-            with mss.mss() as desktop:
+            if stopped.is_set():
+                raise WindowFrameError("已取消窗口采集。") from exc
+            with open_desktop(info, stopped) as desktop:
                 yield desktop, f"窗口采集不可用，已用桌面截图。请保持游戏画面无遮挡。{exc}"
         else:
             yield source, "Windows 游戏窗口采集"

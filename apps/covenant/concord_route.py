@@ -13,7 +13,8 @@ import threading
 import time
 
 from capture import BASE, DATA, GEOMETRY, WindowsClient, enable_dpi
-from game_frames import WindowFrameError, WindowFrameSource, WindowFrameStale, observe_frames, open_game_screen
+from game_frames import (DesktopFrames, WindowFrameError, WindowFrameSource, WindowFrameStale,
+                         observe_frames, open_desktop, open_game_screen)
 
 
 REFERENCE = DATA / "route_画面识别基准"
@@ -73,6 +74,39 @@ class RouteWindows(WindowsClient):
         self.u.GetWindow.restype = wintypes.HWND
         self.u.ShowWindowAsync.argtypes = (wintypes.HWND, ctypes.c_int)
         self.u.SetForegroundWindow.argtypes = (wintypes.HWND,)
+
+    def _integrity(self, pid):
+        """Read only the process token's mandatory integrity label, never game memory."""
+        security = ctypes.WinDLL("advapi32", use_last_error=True)
+        security.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+        security.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                  ctypes.POINTER(wintypes.DWORD))
+        security.GetSidSubAuthorityCount.argtypes = (ctypes.c_void_p,)
+        security.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+        security.GetSidSubAuthority.argtypes = (ctypes.c_void_p, wintypes.DWORD)
+        security.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
+        process = self.k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            return None
+        token = wintypes.HANDLE()
+        try:
+            if not security.OpenProcessToken(process, 8, ctypes.byref(token)):  # TOKEN_QUERY
+                return None
+            label = ctypes.create_string_buffer(256)
+            written = wintypes.DWORD()
+            if not security.GetTokenInformation(token, 25, label, len(label), ctypes.byref(written)):
+                return None
+            sid = ctypes.c_void_p.from_buffer(label)  # TOKEN_MANDATORY_LABEL.Label.Sid
+            count = security.GetSidSubAuthorityCount(sid)[0]
+            return security.GetSidSubAuthority(sid, count - 1)[0] if count else None
+        finally:
+            if token.value:
+                self.k.CloseHandle(token)
+            self.k.CloseHandle(process)
+
+    def can_send_to(self, pid):
+        own, target = self._integrity(os.getpid()), self._integrity(pid)
+        return own is not None and target is not None and target <= own
 
     def find_game(self):
         candidates = []
@@ -528,9 +562,11 @@ class Game:
         self.np, self.stopped = np, stopped
         self.listener = listener
         self.held = set()
-        self.send_input = windows.u.SendInput
-        self.send_input.argtypes = (wintypes.UINT, ctypes.POINTER(InputPacket), ctypes.c_int)
-        self.send_input.restype = wintypes.UINT
+        self.access_verified = False
+        self.checked_frame = None
+        self._send_input = windows.u.SendInput
+        self._send_input.argtypes = (wintypes.UINT, ctypes.POINTER(InputPacket), ctypes.c_int)
+        self._send_input.restype = wintypes.UINT
 
     def check_stop(self):
         if self.stopped.is_set():
@@ -540,6 +576,11 @@ class Game:
 
     def guard(self):
         self.check_stop()
+        if not self.access_verified:
+            if not self.windows.can_send_to(self.info.pid):
+                raise RouteStop("游戏权限高于工具或无法确认权限。请让游戏和工具都以普通用户身份运行。")
+            self.access_verified = True
+            self.check_stop()
         if self.windows.current() != self.info:
             if self.windows.foreground_handle() != self.info.hwnd:
                 raise GameFocusLost()
@@ -577,9 +618,7 @@ class Game:
     def replay_screen(self):
         if isinstance(self.screen, WindowFrameSource):
             return nullcontext(self.screen)
-        import mss
-
-        return mss.mss()
+        return open_desktop(self.info, self.stopped, self.screen)
 
     def frame(self, screen=None):
         self.guard()
@@ -601,13 +640,35 @@ class Game:
         self.guard()
         return self.np.asarray(raw)[:, :, :3]
 
+    def _check_action_frame(self):
+        try:
+            if isinstance(self.screen, (WindowFrameSource, DesktopFrames)):
+                stamp, pixels = self.screen.current_frame()
+                if stamp != self.checked_frame:
+                    # Loading screens may be observed. No new input until the scene is visible.
+                    sample = self.np.asarray(pixels)[::16, ::16, :3]
+                    if not sample.size or sample.max() < 3:
+                        raise WindowFrameError("游戏画面为黑屏。")
+                    self.checked_frame = stamp
+        except WindowFrameError as exc:
+            self.stopped.set()
+            raise RouteStop("画面无法确认，已停止输入。" + str(exc)) from exc
+        self.check_stop()
+
+    def send_input(self, count, batch, size):
+        # Replay batches are guarded just before dispatch. Key-up cleanup below
+        # must still work after the stop signal or the last valid game frame.
+        self._check_action_frame()
+        return self._send_input(count, batch, size)
+
     def send(self, packet):
-        if self.send_input(1, ctypes.byref(packet), ctypes.sizeof(packet)) != 1:
+        if self._send_input(1, ctypes.byref(packet), ctypes.sizeof(packet)) != 1:
             raise RouteStop("Windows 未接收模拟输入")
 
     def key(self, name, pressed):
         if pressed:
             self.guard()
+            self._check_action_frame()
         if name in MOUSE_BUTTONS:
             packet = InputPacket(0, InputData(mouse=MouseInput(flags=MOUSE_BUTTONS[name][not pressed])))
         else:
@@ -621,6 +682,7 @@ class Game:
 
     def move_camera(self, x, y=0):
         self.guard()
+        self._check_action_frame()
         self.send(InputPacket(0, InputData(mouse=MouseInput(x=x, y=y, flags=0x2001))))
 
     def keys(self, names):

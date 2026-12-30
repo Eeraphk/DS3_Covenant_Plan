@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import tempfile
 import threading
 import time
 import winsound
 
 from atlas_launch import StockPreview
 from battle_recording import BATTLE_FRAMES, TIMELINE_FILES
-from capture import APP_DIR, BASE, DATA, MATERIALS, Recorder, atomic_json
+from capture import APP_DIR, BASE, DATA, MATERIALS, Recorder, atomic_json, read_user_json
 from concord_route import (
     GEOMETRY, RECOVERY_ROUNDS, ROUTE_MODES as LEGACY_MODES, GameFocusLost, GameWindowUnavailable,
     RouteCancelled, RouteRepairError, RouteStop, RouteWindows, run_journaled,
@@ -23,7 +24,7 @@ from environment_check import inspect_environment, result as environment_result
 from farm_campaign import DEFAULT_STALL_MINUTES, FarmJob, FarmRoute, FarmStalled, IncompleteCampaign
 from farm_evidence import FarmSamples
 from farm_progress import FarmProgress
-from recording_storage import maintenance, trim
+from recording_storage import maintenance, plain, trim
 from farm_time import TIMED_MODES, historical_farm_seconds
 from hotkeys import ACTIONS, ShortcutState, key_name
 from material_routes import (
@@ -92,9 +93,13 @@ ROUTE_SETTING_REPAIRS = {"battle_missing", "battle_review", "battle", "travel", 
 
 
 class LaunchController:
-    def __init__(self, dpi_mode, recording_tab=False):
+    def __init__(self, dpi_mode, recording_tab=False, *, defer_devices=False):
         self.events = queue.Queue()
-        self.recorder = Recorder(self.notify, dpi_mode)
+        self.recorder = Recorder(self.notify, dpi_mode, defer_devices=defer_devices)
+        self.device_issue = "设备尚未就绪。" if defer_devices else ""
+        self._monitor_input = not defer_devices
+        self.images_available = not defer_devices
+        self._stop_pending = threading.Event()
         self.page = "materials" if recording_tab else "home"
         self.task = None
         self.inventory_session = 0
@@ -106,6 +111,7 @@ class LaunchController:
         self.unlimited_single = False
         self.running_unlimited = False
         self.closing = False
+        self._closing_at = None
         self.route_thread = None
         self.route_mode = None
         self.pending_focus = None
@@ -142,15 +148,20 @@ class LaunchController:
         self.demo_results = {}
         self.demo_retry = None
         self.settings = {}
+        self.storage_issue = ""
         try:
-            settings = json.loads(self.settings_path.read_text(encoding="utf-8-sig"))
-            if isinstance(settings, dict):
-                self.settings = settings
+            settings = read_user_json(self.settings_path)
+            if not isinstance(settings, dict):
+                raise ValueError("配置格式错误")
+            self.settings = settings
             if self.settings.get("material") in MATERIALS:
                 self.material = settings["material"]
                 self.target = str(settings.get("remaining_target", MATERIALS[self.material]))
-        except (OSError, ValueError, AttributeError, TypeError):
+        except FileNotFoundError:
             pass
+        except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+            self.settings = {}
+            self.storage_issue = "settings.json 无法读取，已保护原文件。请关闭工具并核对配置或备份。"
         self.hotkey_error = ""
         try:
             self.recorder.shortcuts = ShortcutState(self.settings.get("hotkeys"))
@@ -187,8 +198,30 @@ class LaunchController:
             coin = "data/coin_reference.png"
         self.coin_reference = self.load_reference_path(coin) if isinstance(coin, str) and coin else None
         self.farm_progress = FarmProgress(self.data_root / "farm_progress.json")
-        maintenance(self.data_root, self.farm_progress)
-        self.farm_seconds = historical_farm_seconds(self.data_root)
+        if self.farm_progress.error:
+            self.storage_issue = (self.storage_issue + " farm_progress.json 无法读取，已保留原账本。").strip()
+        if defer_devices and not self.storage_issue:
+            for path in (self.settings_path, self.farm_progress.path):
+                try:
+                    meta = path.lstat()
+                    if not plain(path) or meta.st_nlink != 1 or not os.access(path, os.W_OK):
+                        self.storage_issue = f"{path.name} 为只读文件或链接。请核对目录和写入权限。"
+                        break
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    self.storage_issue = f"无法确认 {path.name} 的访问权限，已保留原文件。"
+                    break
+        try:
+            self.farm_seconds = historical_farm_seconds(self.data_root)
+        except (OSError, RecursionError, OverflowError):
+            self.farm_seconds = 0
+            self.storage_issue = (self.storage_issue + " 无法读取 data 目录的历史记录，请检查目录权限与文件。").strip()
+        if self.storage_issue:
+            self.device_issue = self.storage_issue
+            self.message("只读模式", self.storage_issue, "warning")
+        elif not defer_devices:
+            maintenance(self.data_root, self.farm_progress)
         self.farm_started_at = None
         self.farm_duration = None
         self.farm_stop_at = None
@@ -197,9 +230,65 @@ class LaunchController:
         for key in ROUTE_MATERIALS:
             self.refresh_farm_icon(key)
 
+    def write_settings(self, settings):
+        if self.storage_issue:
+            raise PermissionError(self.storage_issue)
+        atomic_json(self.settings_path, settings)
+
+    @staticmethod
+    def _check_writes(folder):
+        """Exercise write, sync and replace using only throwaway sibling files."""
+        if not plain(folder, True):
+            raise PermissionError("目录不可用")
+        paths = []
+        try:
+            for _ in range(2):
+                with tempfile.NamedTemporaryFile(dir=folder, prefix=".ds3-check-", delete=False) as sample:
+                    paths.append(Path(sample.name))
+                    sample.write(b"check")
+                    sample.flush()
+                    os.fsync(sample.fileno())
+            os.replace(*paths)
+        finally:
+            for path in paths:
+                path.unlink(missing_ok=True)
+
+    def activate_devices(self):
+        if self.closing or self.storage_issue:
+            return
+        for folder, label in ((self.settings_path.parent, "配置目录"), (self.data_root, "data 目录")):
+            try:
+                self._check_writes(folder)
+            except OSError as exc:
+                self.storage_issue = f"{label}无法安全写入（{type(exc).__name__}）。请检查空间和写入权限。"
+                self.device_issue = self.storage_issue
+                self.message("只读模式", self.storage_issue, "warning")
+                return
+        component = "OpenCV 与 NumPy"
+        try:
+            import cv2
+            import numpy
+            if not callable(cv2.imdecode) or not callable(numpy.asarray):
+                raise ImportError("不完整的图像库")
+            self.images_available = True
+            component = "mss"
+            import mss.exception
+            if not callable(mss.mss):
+                raise ImportError("不完整的截图库")
+            component = "键鼠监听"
+            self.recorder.activate()
+            self._monitor_input = True
+            self.device_issue = ""
+            if not self.farm_progress.snapshot()[1]:
+                maintenance(self.data_root, self.farm_progress)
+        except (ImportError, OSError, RuntimeError, AttributeError, ValueError) as exc:
+            self.device_issue = (f"{component}不可用（{type(exc).__name__}）。可查看进度。"
+                                 "请检查启动组件后重新打开。")
+            self.message("操作已停用", self.device_issue, "warning")
+
     @property
     def idle(self):
-        return (self.task is None and self.material_arm is None and self.campaign_arm is None
+        return (not self.storage_issue and self.task is None and self.material_arm is None and self.campaign_arm is None
                 and self.shutdown_at is None
                 and not self.closing and not self.recorder.busy)
 
@@ -231,7 +320,7 @@ class LaunchController:
                 raise ValueError("请为所有操作设置快捷键。")
             shortcuts = ShortcutState(values)
             settings = {**self.settings, "hotkeys": shortcuts.values}
-            atomic_json(self.settings_path, settings)
+            self.write_settings(settings)
         except (OSError, ValueError) as exc:
             self.hotkey_error = f"未保存，原快捷键仍有效。{exc}"
             return
@@ -293,6 +382,9 @@ class LaunchController:
             seconds += time.monotonic() - self.farm_started_at
         return {
             "page": self.page, "mode": self.mode, "task": self.task, "idle": self.idle,
+            "deviceIssue": self.device_issue,
+            "imagesAvailable": self.images_available,
+            "readOnly": bool(self.storage_issue),
             "state": self.state, "tone": self.tone, "step": self.step, "progress": self.progress,
             "keys": self.keys, "bindings": self.recorder.shortcuts.values, "hotkeyError": self.hotkey_error,
             "startKey": self.start_key, "canStop": (self.task not in (None, "counts", "hotkeys") or self.material_arm is not None
@@ -419,7 +511,8 @@ class LaunchController:
         self.repairs = remaining
 
     def save_farm_sample(self, kind, selected, *, slot=1, quantity=1):
-        if not self.idle or self.page != "materials" or kind not in ("pickup", "kill") or not selected:
+        if (not self.images_available or not self.idle or self.page != "materials"
+                or kind not in ("pickup", "kill") or not selected):
             return
         import cv2
         import numpy as np
@@ -436,7 +529,7 @@ class LaunchController:
             self.message(result, ROUTE_MATERIALS[self.material_route][0], "success")
 
     def restore_sample_defaults(self, key, scopes):
-        if (not self.idle or self.page != "materials" or key != self.material_route
+        if (not self.images_available or not self.idle or self.page != "materials" or key != self.material_route
                 or not isinstance(scopes, list) or not scopes or not all(item in SCOPES for item in scopes)):
             return
         try:
@@ -550,7 +643,7 @@ class LaunchController:
             self.message("数量已保存", "已更新库存和目标。", "success")
 
     def start_environment_check(self, selected=None):
-        if not self.idle:
+        if self.device_issue or not self.idle:
             return
         if selected is not None and (not isinstance(selected, list) or not selected or
                                      not all(isinstance(k, str) and k in ROUTE_MATERIALS for k in selected)):
@@ -601,7 +694,7 @@ class LaunchController:
             return
         settings = {**self.settings, key: minutes}
         try:
-            atomic_json(self.settings_path, settings)
+            self.write_settings(settings)
         except OSError as exc:
             self.message("定时设置未保存", str(exc), "error")
         else:
@@ -609,7 +702,7 @@ class LaunchController:
 
     def set_window_on_top(self, enabled):
         settings = {**self.settings, "window_on_top": enabled}
-        atomic_json(self.settings_path, settings)
+        self.write_settings(settings)
         self.settings = settings
 
     def set_auto_shutdown(self, enabled, *, on_stall=False):
@@ -624,13 +717,13 @@ class LaunchController:
             self.settings = settings
             if on_stall and self.farm_watch is not None:
                 self.farm_watch.shutdown_enabled = False
-        atomic_json(self.settings_path, settings)
+        self.write_settings(settings)
         self.settings = settings
         if on_stall and self.farm_watch is not None:
             self.farm_watch.shutdown_enabled = enabled
 
     def schedule_shutdown(self, key):
-        if not self.closing and self.settings.get(key) is True:
+        if not self.closing and not self.device_issue and self.settings.get(key) is True:
             self.shutdown_reason = key
             self.shutdown_at = time.monotonic() + AUTO_SHUTDOWN_SECONDS
 
@@ -648,6 +741,9 @@ class LaunchController:
                 self.message("刷取目标已达成", "已取消本次自动关机。", "success")
 
     def check_shutdown(self):
+        if self.device_issue:
+            self.cancel_shutdown()
+            return
         if self.stall_wait_until is not None:
             if not self.idle or self.settings.get("auto_shutdown_on_stall") is not True:
                 self.cancel_shutdown()
@@ -669,7 +765,7 @@ class LaunchController:
             self.message("自动关机失败", str(exc), "error")
 
     def arm_campaign(self, selected=None, *, verify=False):
-        if not self.idle or (selected is not None and selected not in ROUTE_MATERIALS):
+        if self.device_issue or not self.idle or (selected is not None and selected not in ROUTE_MATERIALS):
             return
         if verify or self.page != "home":
             return
@@ -711,7 +807,7 @@ class LaunchController:
         return self._prepare_campaign(selected, verify=False, demo=True)
 
     def arm_demo(self):
-        if self.page == "demo" and self.idle:
+        if not self.device_issue and self.page == "demo" and self.idle:
             job = self.prepare_demo()
             if job is not None:
                 self.arm_campaign_job(job, self.keys["demo"])
@@ -783,6 +879,8 @@ class LaunchController:
                        unavailable=tuple(unavailable))
 
     def start_campaign(self, *, verify=False, selected=None):
+        if self.device_issue:
+            return
         if verify:
             return
         demo = self.page == "demo" and selected is None
@@ -857,7 +955,7 @@ class LaunchController:
         settings = {**self.settings, "material": self.material, "remaining_target": target,
                     "concord_remaining": remaining}
         try:
-            atomic_json(self.settings_path, settings)
+            self.write_settings(settings)
         except OSError as exc:
             self.message("无法保存设置", str(exc), "error")
             return False
@@ -885,7 +983,7 @@ class LaunchController:
             settings = {**self.settings, "concord_remaining": remaining, "concord_receipts": [*receipts, receipt]}
             if self.settings.get("material", CONCORD_MATERIAL) == CONCORD_MATERIAL:
                 settings["remaining_target"] = remaining
-            atomic_json(self.settings_path, settings)
+            self.write_settings(settings)
         except OSError as exc:
             self.append_log(f"约定之证未记入剩余数量，请核对拾取截图。{exc}")
             return
@@ -1081,7 +1179,7 @@ class LaunchController:
     def save_material_settings(self, **updates):
         settings = {**self.settings, **updates}
         try:
-            atomic_json(self.settings_path, settings)
+            self.write_settings(settings)
         except OSError as exc:
             self.message("无法保存材料路线", str(exc), "error")
             return False
@@ -1110,6 +1208,8 @@ class LaunchController:
             self.set_material_reference(self.material_route, Path(selected))
 
     def set_material_reference(self, key, folder):
+        if not self.images_available:
+            return False
         import cv2
         import numpy as np
 
@@ -1134,7 +1234,7 @@ class LaunchController:
                      "warning" if hints else "success")
 
     def arm_material_trial(self):
-        if not self.idle or self.page != "materials":
+        if self.device_issue or not self.idle or self.page != "materials":
             return
         key = self.material_route
         folder = self.material_path(self.material_entry(key), "reference")
@@ -1147,6 +1247,8 @@ class LaunchController:
         self.message("等待游戏前台", f"切回离线游戏，15 秒内在原站位按 {self.start_key} 开始单次试跑。", "active")
 
     def start_material_trial(self):
+        if self.device_issue:
+            return
         if self.page != "materials":
             return
         if self.material_arm is None:
@@ -1254,7 +1356,7 @@ class LaunchController:
 
     def _save_coin_reference(self, screenshot):
         settings = {**self.settings, "coin_reference": self.store_reference_path(screenshot)}
-        atomic_json(self.settings_path, settings)
+        self.write_settings(settings)
         self.settings, self.coin_reference = settings, screenshot
         self.environment_check = None
 
@@ -1308,7 +1410,7 @@ class LaunchController:
         self.message("准备中", text, "active")
 
     def start_capture(self):
-        if not self.idle or self.page != "materials":
+        if self.device_issue or not self.idle or self.page != "materials":
             return
         metadata = {"material": ROUTE_MATERIALS[self.material_route][1], "material_route_id": self.material_route}
         metadata["target_is_manual_metadata"] = True
@@ -1365,7 +1467,7 @@ class LaunchController:
         self.task = None
 
     def start_route(self, *, from_hotkey=False):
-        if not self.idle:
+        if self.device_issue or not self.idle:
             return
         key = self.start_key
         if from_hotkey and self.recorder.windows.current() is None:
@@ -1574,6 +1676,15 @@ class LaunchController:
         else:
             self.message("试跑完成", "本轮已回到亚诺尔隆德篝火。", "success")
 
+    def interrupt(self):
+        """Signal worker cancellation immediately. Leave UI state to the controller thread."""
+        self._stop_pending.set()
+        event = self.recorder.route_stop
+        if event is not None:
+            event.set()
+        if self.recorder.busy:
+            self.recorder.stop("user_stop")
+
     def stop(self):
         self.farm_stop_at = None
         self.cancel_shutdown()
@@ -1602,20 +1713,60 @@ class LaunchController:
         self.message("定时停止中", "已到设定时间，正在结束本次刷取。", "active")
 
     def close(self):
+        if not self.closing:
+            self._closing_at = time.monotonic()
         self.closing = True
         self.close_hotkeys()
         self.cancel_counts()
         self.stop()
 
+    def _check_slow_exit(self):
+        if self._closing_at is None or time.monotonic() - self._closing_at < 8:
+            return
+        self._closing_at = None
+        self.message("正在安全退出", "已发出停止请求，仍在等待清理完成。请不要重复启动。", "warning")
+
     def stop_and_join(self):
         self.close()
         worker = (self.route_thread if self.task == "route" else
                   self.environment_thread if self.task == "environment" else self.recorder.thread)
-        if worker is not None and worker.is_alive():
-            worker.join()
+        while worker is not None and worker.is_alive():
+            worker.join(timeout=.25)
+            self._check_slow_exit()
         self.recorder.shutdown()
 
+    def check_input(self):
+        if not self._monitor_input or self.closing or self.device_issue:
+            return
+        listener = getattr(self.recorder, "input_listener", None)
+        failure = getattr(self.recorder, "input_error", None)
+        if not (isinstance(failure, str) and failure) and (listener is None or listener.is_alive()):
+            return
+        self.device_issue = "停止键监听已中断，已停止任务并取消自动关机。请重新打开工具。"
+        self.stop()
+        self.message("操作已停用", self.device_issue, "warning")
+
+    def _hotkeys(self):
+        keys = []
+        while True:
+            try:
+                hotkey = self.recorder.control_queue.get_nowait()
+            except queue.Empty:
+                return keys
+            # Accept old queue tokens from existing launcher integrations.
+            if hotkey.startswith("Key."):
+                physical = key_name({"key": hotkey})
+                hotkey = next((a for a, value in self.recorder.shortcuts.values.items()
+                               if value == physical and ACTIONS[a][2] in (self.page, "global", "capture")), "")
+            keys.append(hotkey)
+
     def tick(self):
+        self.check_input()
+        keys = self._hotkeys()
+        stop_requested = self._stop_pending.is_set() or "stop" in keys
+        if stop_requested:
+            self._stop_pending.clear()
+            self.stop()
         self.check_focus()
         if self.campaign_arm is not None and time.monotonic() >= self.campaign_arm[1]:
             self.campaign_arm = None
@@ -1623,23 +1774,8 @@ class LaunchController:
         if self.material_arm is not None and time.monotonic() >= self.material_arm[2]:
             self.material_arm = None
             self.message("路线未开始", "15 秒内未收到开始操作。请重新选择运行方式。", "warning")
-        stop_requested = False
-        while True:
-            try:
-                hotkey = self.recorder.control_queue.get_nowait()
-            except queue.Empty:
-                break
-            # Accept old queue tokens from existing launcher integrations.
-            if hotkey.startswith("Key."):
-                physical = key_name({"key": hotkey})
-                hotkey = next((a for a, value in self.recorder.shortcuts.values.items()
-                               if value == physical and ACTIONS[a][2] in (self.page, "global", "capture")), "")
-            if hotkey == "stop":
-                stop_requested = True
-                if (self.material_arm is not None or self.campaign_arm is not None
-                        or self.task or self.shutdown_at is not None or self.stall_wait_until is not None):
-                    self.stop()
-            if self.closing or stop_requested or self.task in ("route", "environment", "counts", "hotkeys"):
+        for hotkey in keys:
+            if self.closing or self.device_issue or stop_requested or self.task in ("route", "environment", "counts", "hotkeys"):
                 continue
             if hotkey == "trial" and self.page == "materials":
                 self.start_material_trial()
@@ -1717,4 +1853,6 @@ class LaunchController:
         if self.closing and self.task is None and not self.recorder.busy:
             self.recorder.shutdown()
             return False
+        if self.closing:
+            self._check_slow_exit()
         return True

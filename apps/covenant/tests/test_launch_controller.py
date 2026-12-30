@@ -1001,6 +1001,32 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(controller.tick())
         self.recorder.shutdown.assert_called_once()
 
+    def test_stuck_cleanup_keeps_instance_busy_and_reports_the_wait_until_safe(self):
+        with patch("launch_controller.time.monotonic") as now:
+            now.return_value = 10
+            self.recorder.busy = True
+            self.controller.close()
+            self.assertTrue(self.controller.tick())
+            now.return_value = 40
+            self.assertTrue(self.controller.tick())
+            waiting = self.controller.snapshot()
+            self.assertIn("退出", waiting["state"])
+            self.assertIn("不要", waiting["step"])
+            self.assertFalse(waiting["idle"])
+            self.recorder.shutdown.assert_not_called()
+            self.recorder.busy = False
+            self.assertFalse(self.controller.tick())
+            self.recorder.shutdown.assert_called_once()
+
+    def test_stop_wins_over_earlier_and_later_keys_in_the_same_input_batch(self):
+        self.controller.select_page("materials")
+        for key in ("record", "Key.f10", "record"):
+            self.recorder.control_queue.put(key)
+        self.controller.tick()
+        self.assertIsNone(self.controller.snapshot()["task"])
+        self.assertFalse(self.controller.snapshot()["canStop"])
+        self.recorder.launch.assert_not_called()
+
     def test_material_recording_hotkeys_use_selected_route(self):
         controller = self.controller
         controller.select_page("materials")

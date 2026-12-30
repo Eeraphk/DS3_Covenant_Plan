@@ -5,8 +5,6 @@ from contextlib import closing
 from dataclasses import dataclass, field
 import time
 
-from mss.exception import ScreenShotError
-
 from battle_recording import battle_kill_frames, open_battle_recording
 from concord_route import (
     GameFocusLost, GameFocusTimeout, GameWindowUnavailable, QUICK_ITEM_SWITCH_LIMIT, RecoverableRouteStop, RouteCancelled,
@@ -20,7 +18,7 @@ from material_routes import (
     prepare_material_farm, run_material_farm, storage_limit_dialog, validate_material_travel,
     wait_for_material_return,
 )
-from replay_route import NS, RoundInterrupted, pickup_popup
+from replay_route import NS, RoundInterrupted, ScreenShotError, pickup_popup
 from recovery_loop import RETURN_TIMEOUT, CoinStatus, Recovery, health_visible, select_return_destination
 from travel_route import (
     BONFIRE_HIGHLIGHTS, FARM_ROUNDS_PER_VISIT, bonfire_option_matches, destination_menu_open,

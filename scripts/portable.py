@@ -20,7 +20,9 @@ ART = ATLAS + "bin/Release/Art/"
 RUNTIME = "程序文件/runtime/"
 DATE = (2000, 1, 1, 0, 0, 0)
 KEYS = {"concord", "sunlight", "shackle", "swordgrass", "tongue", "dregs"}
-LAUNCHERS = {"启动誓约胜利之剑.exe": "FARM", "启动全收集图鉴.exe": "ATLAS"}
+EXTRA_ENTRIES = {"启动检查（无法启动时使用）.exe": "CHECK", "使用指南/修复旧版启动.exe": "REPAIR"}
+LAUNCHERS = {"启动全收集图鉴.exe": "ATLAS", "启动誓约胜利之剑.exe": "FARM", **EXTRA_ENTRIES}
+LEGACY_ARCHIVE = "ea77d5b7b5d6c241608033d8945c9b690786de2fb24c94cdf3fbd4b875e7aac6"
 BINARY = set(LAUNCHERS) | {ATLAS + "bin/Release/全收集图鉴.exe"}
 SOURCE_LIST = "scripts/source-files.txt"
 LOCK = "scripts/factory.sha256.json"
@@ -188,10 +190,100 @@ def materialize(inputs, target, files, released):
             write(target, key, checked_bytes(key, (inputs / key).read_bytes(), digest))
     else:
         regular(inputs)
+        if set(EXTRA_ENTRIES) <= released:
+            with inputs.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() == LEGACY_ARCHIVE:
+                    released = released - set(EXTRA_ENTRIES)
         with ZipFile(inputs) as z:
             members = zip_index(z, released)
             for key, digest in files.items():
                 write(target, key, checked_bytes(key, z.read(members[key]), digest))
+
+
+MANAGED = (
+    "pythonnet/runtime/Python.Runtime.dll",
+    "webview/lib/Microsoft.Web.WebView2.Core.dll",
+    "webview/lib/Microsoft.Web.WebView2.WinForms.dll",
+)
+SITE = RUNTIME + "Lib/site-packages/"
+START_RUNTIME = ("pythonw.exe", "python.exe", "python3.dll", "python312.dll", "python312._pth",
+                 "vcruntime140.dll", "vcruntime140_1.dll", "DLLs/_ctypes.pyd", "DLLs/libffi-8.dll", "DLLs/winsound.pyd",
+                 "Lib/encodings/__init__.py", "Lib/encodings/aliases.py", "Lib/encodings/utf_8.py")
+START_BRIDGE = ("_cffi_backend.cp312-win_amd64.pyd", "clr.py", "clr_loader/ffi/dlls/amd64/ClrLoader.dll",
+                "pythonnet/__init__.py", "clr_loader/netfx.py", "cffi/__init__.py", "clr_loader/__init__.py",
+                "webview/__init__.py", "webview/guilib.py", "webview/platforms/winforms.py",
+                "webview/platforms/edgechromium.py", "webview/lib/runtimes/win-x64/native/WebView2Loader.dll")
+CAPTURE_FILES = ("cv2/cv2.pyd", "numpy/_core/_multiarray_umath.cp312-win_amd64.pyd",
+                 "mss/__init__.py", "mss/exception.py", "windows_capture/windows_capture.pyd")
+
+
+# Verified against the original Windows x64 release, never taken from a user directory.
+LEGACY = {
+    "启动誓约胜利之剑.exe": "9b2818091789e7557f9fb8f76b8fafcb93a6bdac756b8a6ff829df2f5184b02c",
+    APP + "launcher.py": "def1a2e60115823dc1a083455548c57876e83b2026c46a5451b8813c538285e2",
+    APP + "web_launcher.py": "1ad574c0253c781b86628be5e381918227326c26d9ce2b3f76e9117f9d477383",
+    APP + "ui/interface.js": "89c737b48cf0660db3f13773728cd07d293c88940628f08eab3c827b9592f91e",
+    APP + "launch_controller.py": "093ad17af98f46dc2dd58d74de951f50a30532fb062a43eccbcc82bbce8c89b1",
+    APP + "capture.py": "1121b2a13a769275c9ab75dd1730df7157b033c166d2c0f03e9fe43b9d07d193",
+}
+
+
+def compile_entry(destination, symbol, scratch, icon=None):
+    csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    args = [csc, "/nologo", "/utf8output", "/target:winexe", "/platform:x64", "/codepage:65001",
+            "/define:" + symbol, "/out:" + str(destination)]
+    if icon:
+        args.append("/win32icon:" + str(icon))
+    if symbol != "ATLAS":
+        if symbol in ("CHECK", "REPAIR"):
+            args.append("/define:FARM")
+        pins = lock()
+        manifest = scratch / "startup-pins.txt"
+        names = [SITE + rel for rel in MANAGED + START_BRIDGE] + [RUNTIME + rel for rel in START_RUNTIME]
+        managed = {SITE + key for key in MANAGED}
+        lines = [("M" if key in managed else "F") + pins[key] + " " + key for key in names]
+        modules = [PurePosixPath(path).name for path in (ROOT / SOURCE_LIST).read_text("utf-8-sig").splitlines()
+                   if re.fullmatch(r"apps/covenant/[^/]+\.py", path)]
+        for name in [*modules, "ui/interface.js", "ui/index.html", "ui/theme.css"]:
+            if name in ("raw_input.py", "atlas_inbox.py"):
+                continue  # Both are optional. The local page can open without them.
+            lines.append("A" + sha((ROOT / "apps/covenant" / name).read_bytes()) + " " + APP + name)
+        lines.extend("C" + pins[SITE + name] + " " + SITE + name for name in CAPTURE_FILES)
+        lines.append("C" + sha((ROOT / "apps/covenant/raw_input.py").read_bytes()) + " " + APP + "raw_input.py")
+        lines.extend("O" + digest + " " + key for key, digest in LEGACY.items())
+        if symbol == "CHECK":
+            # Both entry points share the startup flow. Verify that the
+            # original launcher still belongs to this exact portable build.
+            launcher = next(name for name, kind in LAUNCHERS.items() if kind == "FARM")
+            lines.append("A" + sha(finish_io((destination.parent / launcher).read_bytes)) + " " + launcher)
+        # A direct sword launch hosts the same report without a second
+        # window or a parent process waiting on another launcher.
+        if symbol == "CHECK" or (symbol == "FARM" and (destination.parent / "启动全收集图鉴.exe").exists()):
+            # Embed only the two just-built, version-matched atlas executables.
+            # No other EXE, local installation or external archive is a repair source.
+            entry = next(name for name, kind in LAUNCHERS.items() if kind == "ATLAS")
+            for name, resource in [(entry, "atlas.entry"), (ATLAS + "bin/Release/全收集图鉴.exe", "atlas.app")]:
+                binary = destination.parent / name
+                regular(binary)
+                args.append("/resource:" + str(binary) + "," + resource)
+        manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        args.extend(["/resource:" + str(manifest) + ",startup.pins", "/r:System.Runtime.Serialization.dll",
+                     ROOT / "scripts/StartupHealth.cs", ROOT / "scripts/AtlasHealth.cs", ROOT / "scripts/CheckWindow.cs"])
+    # A Windows scanner may still hold an atlas EXE while csc opens it as
+    # a resource. Retry resource reads only, never mask a compiler failure.
+    for pause in (0, .25, .5, 1, 2, 2, 3, 4):
+        if pause:
+            time.sleep(pause)
+        result = subprocess.run([*args, ROOT / "scripts/Start.cs"], cwd=scratch,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if (result.returncode == 0 or symbol != "CHECK"
+                or set(re.findall(rb"\bCS[0-9]{4}\b", result.stdout)) != {b"CS1566"}):
+            break
+        if not pause:
+            print("正在等待编译器读取图鉴资源（CS1566）…", flush=True)
+    if result.stdout:
+        print(result.stdout.decode("utf-8-sig", "replace").rstrip(), flush=True)
+    result.check_returncode()
 
 
 def build_binaries(target, scratch, source):
@@ -204,19 +296,21 @@ def build_binaries(target, scratch, source):
     subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", atlas / "build.ps1", "-Test"],
                    check=True, cwd=atlas)
     exe = "bin/Release/全收集图鉴.exe"
-    write(target, ATLAS + exe, (atlas / exe).read_bytes())
-    csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    write(target, ATLAS + exe, finish_io((atlas / exe).read_bytes))
+    icons = {"ATLAS": atlas / "out/local-art/Inventory.ico", "REPAIR": atlas / "UI/Ember.ico"}
+    for symbol, item in (("FARM", "005c9ef0"), ("CHECK", "008b7720")):
+        # Both PNGs come from the already verified catalog in the staging tree.
+        icons[symbol] = scratch / (symbol + ".ico")
+        subprocess.run([atlas / "bin/Tests/AtlasTests.exe", "--item-icon",
+                        target / ART / (item + ".png"), icons[symbol]], cwd=atlas, check=True)
     for name, symbol in LAUNCHERS.items():
-        icon = atlas / ("UI/Ember.ico" if symbol == "FARM" else "out/local-art/Inventory.ico")
-        subprocess.run([csc, "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001",
-                        "/define:" + symbol, "/win32icon:" + str(icon), "/out:" + str(target / name),
-                        ROOT / "scripts/Start.cs"], cwd=scratch, check=True)
+        compile_entry(target / name, symbol, scratch, icons[symbol])
 
 
 def copy_content(name, rel):
     data = (ROOT / rel).read_bytes()
     if name == "README.md":
-        data = data.replace("[下载 Windows 便携版](https://github.com/Eeraphk/DS3_Covenant_Plan/releases/download/v1.0.0/DS3_Covenant_Plan-Windows-x64.zip)".encode(),
+        data = data.replace("[下载 Windows 便携版](https://github.com/Eeraphk/DS3_Covenant_Plan/releases/latest)".encode(),
                             "[下载与启动](#下载与启动)".encode())
     if name.endswith(".md"):
         data = data.replace(b"](../apps/atlas/Catalog/lifecycle.v1.tsv)",
@@ -229,17 +323,24 @@ def copy_content(name, rel):
 def check_tree(target, expected):
     tree(target, expected, "便携目录")
     for name, digest in expected.items():
-        checked_bytes(name, (target / name).read_bytes(), digest)
+        checked_bytes(name, finish_io((target / name).read_bytes), digest)
 
 
 def finish_io(action, *args):
     """A Windows scanner can briefly hold a just-built executable or its parent."""
-    for delay in (0.1, 0.2, 0.4, 0.8, 1.6, 2.0):
+    for delay in (0.1, 0.2, 0.4, 0.8, 1.6, 2.0, 3.0, 4.0):
         try:
             return action(*args)
-        except PermissionError as exc:
-            if getattr(exc, "winerror", None) not in (5, 32, 33):
+        except (PermissionError, NotADirectoryError) as exc:
+            # TemporaryDirectory may try to enumerate a still-locked DLL as
+            # a directory. Only retry 267 if the underlying lock is known.
+            cause = exc
+            if isinstance(exc, NotADirectoryError) and getattr(exc, "winerror", None) == 267:
+                cause = exc.__context__
+            if not isinstance(cause, PermissionError) or getattr(cause, "winerror", None) not in (5, 32, 33):
                 raise
+            if delay > 2 and cause.winerror == 5:
+                raise  # Extra time is only for confirmed sharing/lock conflicts.
             time.sleep(delay)
     return action(*args)  # Keep the error if this really is a permission issue.
 
@@ -261,7 +362,7 @@ def pack(target, archive, hashes):
         pending = directory / "candidate.zip"
         with ZipFile(pending, "x") as z:
             for key, digest in sorted(hashes.items()):
-                data = checked_bytes(key, (target / key).read_bytes(), digest)
+                data = checked_bytes(key, finish_io((target / key).read_bytes), digest)
                 z.writestr(ZipInfo(NAME + "/" + key, DATE), data, ZIP_DEFLATED, 6)
         with ZipFile(pending) as z:
             for key, item in zip_index(z, hashes).items():
@@ -299,7 +400,7 @@ def build(inputs, target, archive=None, source_zip=None):
             expected[name] = sha(payload)
         build_binaries(stage, folder, source)
         for name in BINARY:
-            data = (stage / name).read_bytes()
+            data = finish_io((stage / name).read_bytes)
             require(data.startswith(b"MZ") and not PRIVATE.search(data.replace(b"\x00", b"")),
                     f"请检查 EXE 文件 {name}")
             expected[name] = sha(data)

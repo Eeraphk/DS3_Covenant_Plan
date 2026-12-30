@@ -13,7 +13,8 @@ DARK SOULS® III & ©BANDAI NAMCO Entertainment Inc. / ©2011-2016 FromSoftware,
 | 图鉴动作图 | 33 个 PNG | [Game Checklists 动作清单](https://game-checklists.com/darksouls3/all-gestures/) |
 | library_hero.jpg | 图鉴顶部横幅 | Steam 游戏库的 DARK SOULS III 图像，应用编号 374320 |
 | Inventory.ico | 图鉴内外两个应用入口，含多种分辨率 | 取自 [FromSoftware PC 手册](https://www.fromsoftware.jp/manual/darksouls3/win/menu1.html) 的背包图 |
-| Ember.ico | 刷取入口的篝火图标 | 项目自绘，见图鉴源码 UI/Artwork.cs 和 Tests/BrandIcon.cs |
+| 亚斯特拉大剑、烙铁 | 刷取和启动检查的 Windows 图标 | 基于图鉴物品图 005c9ef0、008b7720，构建时生成 10 种尺寸。16 至 64 像素使用加粗的简化轮廓，96 至 256 像素显示物品细节，分别搭配钢蓝、暖铜底板。见 Tests/BrandIcon.cs |
+| Ember.ico | 旧版启动修复工具的篝火图标 | 项目自绘，见图鉴源码 UI/Artwork.cs 和 Tests/BrandIcon.cs |
 | ds3-poster.webp | 刷取顶部背景 | [FromSoftware 产品资料](https://www.fromsoftware.jp/ww/detail.html?csm=097) |
 | ember-arch.webp | 备用背景，保留与原界面资源一致 | 来源尚未确认，未认定为可自由分发 |
 | 两张指南截图 | 界面用法示例 | 在首次启动的空白状态重新采集。截图所含游戏美术仍归原权利人 |

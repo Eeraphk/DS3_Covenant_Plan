@@ -68,8 +68,26 @@ namespace EmberAtlas
                     {
                         if(testChannel!=null) throw;
                         if(launcher==null) launcher=Start();
-                        else if(launcher.HasExited && launcher.ExitCode!=0)
-                            throw new IOException("刷取工具未启动。请检查便携包是否完整，查看刷取工具 data 目录中的 startup.log。源码版请先运行 setup.bat。");
+                        else if(!launcher.HasExited)
+                        {
+                            // The portable launcher owns any open confirmation/slow-start dialog.
+                            // The response budget starts when it hands off the interactive page.
+                            if(launcher.StartInfo.FileName.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)
+                                && !launcher.StartInfo.CreateNoWindow) clock.Restart();
+                        }
+                        else if(launcher.ExitCode==12) return 6;
+                        else if(launcher.ExitCode==13) return 7;
+                        else if(launcher.ExitCode==14)
+                        {
+                            Mutex starting;
+                            if(Mutex.TryOpenExisting(@"Local\DS3Covenant.Route.Starting",out starting))
+                            {
+                                starting.Dispose();
+                                clock.Restart();
+                            }
+                        }
+                        else if(launcher.ExitCode!=0)
+                            throw new IOException("请在便携包根目录运行「启动检查（无法启动时使用）」。如仍有问题，请查看程序文件\\apps\\covenant\\data\\startup.log。源码版请先运行 setup.bat。");
                         Thread.Sleep(90);
                         continue;
                     }

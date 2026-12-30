@@ -2,10 +2,9 @@
 
 from collections import Counter
 from copy import deepcopy
-import json
 from threading import RLock
 
-from capture import MATERIALS, atomic_json
+from capture import MATERIALS, atomic_json, read_user_json
 from concord_route import RouteStop
 from material_routes import ROUTE_MATERIALS
 
@@ -24,11 +23,11 @@ class FarmProgress:
             self.data = self._read()
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
             self.error = f"无法读取数量账本，请保留原文件并检查。{exc}"
 
     def _read(self):
-        value = json.loads(self.path.read_text(encoding="utf-8"))
+        value = read_user_json(self.path)
         if (value["version"] != 1 or not isinstance(value["materials"], dict)
                 or not isinstance(value["receipts"], dict)):
             raise ValueError("账本格式有误")
@@ -50,8 +49,13 @@ class FarmProgress:
         if pending is not None and (not isinstance(pending["id"], str)
                                     or pending["material"] not in value["materials"]):
             raise ValueError("待核对记录有误")
-        if any(row["material"] not in value["materials"] for row in value["receipts"].values()):
-            raise ValueError("收据对应的材料有误")
+        for row in value["receipts"].values():
+            if not isinstance(row, dict) or row["material"] not in value["materials"]:
+                raise ValueError("收据对应的材料有误")
+            # Old and manually reconciled receipts can omit these counters.
+            if any(name in row and (type(row[name]) is not int or row[name] < 0)
+                   for name in ("units", "kills", "drops")):
+                raise ValueError("收据的数量有误")
         return value
 
     @staticmethod

@@ -5,7 +5,7 @@
 ## 桌面组件
 
 - 便携运行库使用 CPython 3.12 x64。许可全文位于 `程序文件/runtime/LICENSE.txt`，参见 [Python 源码](https://github.com/python/cpython/tree/v3.12.16)。`程序文件/runtime/python312._pth` 将导入范围限制在包内。
-- 两个入口由 `scripts/Start.cs` 编译。图鉴使用 .NET Framework 4.8、WPF，系统运行环境不随包安装。图鉴资料出处、修改说明及所用第三方许可保留在图鉴的 NOTICE.txt。
+- 两个主入口、只读检查及旧版修复由 `scripts/Start.cs` 与 `scripts/StartupHealth.cs` 编译。图鉴使用 .NET Framework 4.8、WPF。修复经确认后仅针对本次列出的组件调用 Windows PowerShell 的 `Unblock-File`。系统运行环境不随包安装。图鉴资料出处、修改说明及所用第三方许可保留在图鉴的 NOTICE.txt。
 - 刷取界面使用 pywebview 和系统 WebView2 Runtime。随 Python 包提供的 Microsoft WebView2 接口库与加载器见 [Microsoft.Web.WebView2 1.0.3856.49](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3856.49) 的相应条款。没有捆绑完整 Edge 浏览器。
 - 便携包按安装时的包目录保留第三方元数据与声明，见 `程序文件/runtime/Lib/site-packages` 内各 `.dist-info` 及其 `licenses` 子目录。有的发行文件内含多个项目，具体版权、免责声明及库的例外条款以原文件为准。
 

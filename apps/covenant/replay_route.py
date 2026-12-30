@@ -8,7 +8,12 @@ from pathlib import Path
 import threading
 import time
 
-from mss.exception import ScreenShotError
+try:
+    from mss.exception import ScreenShotError
+except (ImportError, OSError):
+    # Keep the progress UI importable. The device check blocks playback in this case.
+    class ScreenShotError(Exception):
+        pass
 
 from capture import APP_DIR, DATA, FPS, MATERIAL_CLIP_SECONDS
 from game_frames import WindowFrameSource

@@ -98,6 +98,20 @@ async function checkInventoryView() {
     await until(() => farmState.unlimitedSingle, "unlimited single route");
     assert(!farmCards.get("shackle").button.disabled, "single route despite zero target");
     assert(!byId("farm-all").disabled, "other targets still available");
+    const normal = farmState;
+    render({...normal, deviceIssue: "键鼠监听不可用"});
+    assert(byId("step").textContent.includes("键鼠监听不可用"), "show the device failure");
+    for (const id of ["material-record", "material-run", "demo-start", "farm-all", "environment-open"]) {
+      assert(byId(id).disabled, id + " guarded while input unavailable");
+    }
+    assert([...farmCards.values()].every(card => card.button.disabled), "single starts disabled");
+    assert(!byId("farm-counts").disabled, "stock remains available without input");
+    render({...normal, readOnly: true, idle: false, deviceIssue: "settings.json 无法读取"});
+    for (const id of ["window-on-top", "auto-shutdown", "auto-shutdown-on-stall", "farm-counts"]) {
+      assert(byId(id).disabled, id + " locked while storage unavailable");
+    }
+    render(normal);
+    assert(!byId("farm-all").disabled, "controls restored on normal startup");
     await bridge.checked(tests, "");
   } catch (error) {
     await window.pywebview.api.checked(tests, error.message + " / " + byId("step").textContent);

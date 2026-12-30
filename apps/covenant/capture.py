@@ -6,11 +6,13 @@ installs hooks, captures a frame, or monitors physical input.
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 import ctypes
 import dataclasses
 import datetime as dt
 import importlib.metadata
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import queue
@@ -63,13 +65,30 @@ def utc_now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
+def read_user_json(path):
+    def number(text):
+        value = float(text)
+        if not isfinite(value):
+            raise ValueError("记录中的数字超出范围")
+        return value
+
+    return json.loads(path.read_text(encoding="utf-8-sig"), parse_float=number, parse_constant=number)
+
+
 def atomic_json(path, value):
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8", newline="\n") as f:
-        json.dump(value, f, ensure_ascii=False, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    # A fixed .tmp may be a recovery copy from an interrupted earlier save.
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                      dir=path.parent, prefix=".ds3-", suffix=".tmp", delete=False)
+    try:
+        with tmp as f:
+            json.dump(value, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp.name, path)
+    except BaseException:
+        with suppress(OSError):
+            Path(tmp.name).unlink()
+        raise
 
 
 @dataclasses.dataclass(frozen=True)
@@ -308,11 +327,8 @@ class WindowsClient:
 
 
 class Recorder:
-    def __init__(self, notify, dpi_mode):
-        import cv2
-        import numpy as np
-        self.cv, self.np = cv2, np
-        self.windows = WindowsClient()
+    def __init__(self, notify, dpi_mode, *, defer_devices=False):
+        self.cv = self.np = self.windows = self.input_listener = None
         self.notify = notify
         self.dpi_mode = dpi_mode
         self.thread = None
@@ -329,6 +345,16 @@ class Recorder:
         self.shortcut_page = ""  # Arm starts only after the controller loads saved keys.
         self.input_start_tick = None
         self.input_error = None
+        if not defer_devices:
+            self.activate()
+
+    def activate(self):
+        if self.input_listener is not None:
+            return
+        import cv2
+        import numpy as np
+        self.cv, self.np = cv2, np
+        self.windows = WindowsClient()
         self.start_listeners()
 
     @property
@@ -429,6 +455,25 @@ class Recorder:
         finally:
             cap.release()
 
+    def _check_encoder(self, info):
+        # Test the actual resolution and drive using synthetic pixels, before arming input.
+        cv = self.cv
+        with tempfile.TemporaryDirectory(prefix=".ds3-codec-", dir=DATA) as folder:
+            path = Path(folder) / "test.avi"
+            size = info.width, info.height
+            writer = cv.VideoWriter(str(path), cv.VideoWriter_fourcc(*"MJPG"), FPS, size)
+            try:
+                if not writer.isOpened():
+                    raise RuntimeError("MJPG 编码器无法打开，请检查可用空间、目录权限和视频组件。")
+                frame = self.np.zeros((info.height, info.width, 3), dtype=self.np.uint8)
+                writer.write(frame)
+                frame.fill(100)
+                writer.write(frame)
+            finally:
+                writer.release()
+            if not self.verify_video(cv, path, 2, (info.height, info.width))[0]:
+                raise RuntimeError("MJPG 编码或回读检查失败，未开始录像。请检查视频组件和目录权限。")
+
     def run(self, purpose, metadata):
         session = writer = None
         start_ns = end_ns = time.perf_counter_ns()
@@ -457,6 +502,9 @@ class Recorder:
             with open_game_screen(info, self.stop_event) as (screen, source):
                 if self.stop_event.is_set():
                     return
+                self._check_encoder(info)
+                if self.stop_event.is_set():
+                    return
                 if self.windows.current() != info:
                     raise RuntimeError("窗口采集启动时游戏失焦或位置变化，请切回游戏后重试。")
                 start_ns = time.perf_counter_ns()
@@ -469,7 +517,7 @@ class Recorder:
                 writer = self.cv.VideoWriter(str(session.path / "route.avi"), self.cv.VideoWriter_fourcc(*"MJPG"), FPS, (info.width, info.height))
                 if not writer.isOpened():
                     self.reason = "encoding_error"
-                    raise RuntimeError("MJPG/AVI 编码器无法打开；没有可用录像。可把工具目录移到英文路径重试。")
+                    raise RuntimeError("MJPG/AVI 编码器无法打开，请检查视频组件、目录权限和磁盘空间。")
                 while not self.input_queue.empty():
                     self.input_queue.get_nowait()
                 with self.producer_lock:
@@ -605,7 +653,8 @@ class Recorder:
 
     def shutdown(self):
         self.stop("user_stop")
-        self.input_listener.close()
+        if self.input_listener is not None:
+            self.input_listener.close()
 
 
 class LogicTests(unittest.TestCase):

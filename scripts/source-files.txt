@@ -128,6 +128,7 @@ apps/covenant/start_concord.bat
 apps/covenant/tests/__init__.py
 apps/covenant/tests/inventory_view.js
 apps/covenant/tests/preview_inventory.py
+apps/covenant/tests/startup_page.js
 apps/covenant/tests/test_atlas_inventory.py
 apps/covenant/tests/test_atlas_launch.py
 apps/covenant/tests/test_campaign_resilience.py
@@ -154,6 +155,7 @@ apps/covenant/tests/test_shortcut_recovery.py
 apps/covenant/tests/test_soul_awards.py
 apps/covenant/tests/test_soul_growth.py
 apps/covenant/tests/test_startup.py
+apps/covenant/tests/test_startup_safety.py
 apps/covenant/tests/test_travel_retry.py
 apps/covenant/tests/test_visual_calibration.py
 apps/covenant/tests/test_weapon_recovery.py
@@ -171,12 +173,16 @@ docs/build.md
 docs/dependencies.md
 docs/proxy_tools-BSD.txt
 docs/quest-timing.md
+scripts/AtlasHealth.cs
+scripts/CheckWindow.cs
 scripts/Start.cs
+scripts/StartupHealth.cs
 scripts/factory.sha256.json
 scripts/portable.lock
 scripts/portable.py
 scripts/source-files.txt
 scripts/test_portable.py
+scripts/test_start_windows.py
 scripts/verify_routes.py
 start.bat
 使用指南/全收集图鉴-界面.png

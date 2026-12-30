@@ -8,6 +8,24 @@ from web_launcher import UI, WebBridge, render_document
 
 
 class RenderDocumentTests(unittest.TestCase):
+    def test_portable_window_uses_the_launchers_embedded_icon(self):
+        from web_launcher import dark_title_bar
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ui = root / "程序文件/apps/covenant/ui"
+            ui.mkdir(parents=True)
+            entry = root / "启动誓约胜利之剑.exe"
+            entry.write_bytes(b"icon fixture")
+            drawing, window = Mock(), Mock()
+            window.native.Handle.ToInt64.return_value = 0
+            with patch("web_launcher.UI", ui), patch.dict("sys.modules", {"System.Drawing": drawing}):
+                dark_title_bar(window)
+                drawing.Icon.ExtractAssociatedIcon.assert_called_once_with(str(entry))
+                self.assertIs(window.native.Icon, drawing.Icon.ExtractAssociatedIcon.return_value)
+                entry.unlink()
+                dark_title_bar(window)
+                self.assertEqual(drawing.Icon.ExtractAssociatedIcon.call_count, 1)
+
     def test_one_closed_advanced_panel_with_material_and_global_scopes(self):
         html = render_document()
         start = html.index('<section id="materials"')
