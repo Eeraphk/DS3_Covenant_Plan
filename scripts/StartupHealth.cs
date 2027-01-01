@@ -280,7 +280,7 @@ internal static class StartupHealth {
         int longest = 0;
         var result = new Report();
         var report = result.Text;
-        report.AppendLine("誓约胜利之剑 v1.0.2 · Windows x64 启动检查");
+        report.AppendLine("誓约胜利之剑 v1.0.3 · Windows x64 启动检查");
         if (old) report.AppendLine("检查对象为原版 v1.0.0。只核对已知文件，不执行旧目录里的程序。");
         CheckSystem(result);
         using (var pins = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("startup.pins"))) {

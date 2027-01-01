@@ -96,7 +96,7 @@ internal static class AtlasHealth {
     internal static Snapshot Inspect() {
         var watch = Stopwatch.StartNew();
         var report = new Report();
-        report.Text.AppendLine("全收集图鉴 v1.0.2 · Windows x64 启动检查");
+        report.Text.AppendLine("全收集图鉴 v1.0.3 · Windows x64 启动检查");
         StartupHealth.CheckSystem(report);
         CheckWpf(report, "WindowsBase", "System.Windows.Threading.Dispatcher");
         CheckWpf(report, "System.Xaml", "System.Xaml.XamlReader");

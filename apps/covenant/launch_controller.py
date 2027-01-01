@@ -94,6 +94,7 @@ ROUTE_SETTING_REPAIRS = {"battle_missing", "battle_review", "battle", "travel", 
 
 class LaunchController:
     def __init__(self, dpi_mode, recording_tab=False, *, defer_devices=False):
+        self.mouse_pass = None
         self.events = queue.Queue()
         self.recorder = Recorder(self.notify, dpi_mode, defer_devices=defer_devices)
         self.device_issue = "设备尚未就绪。" if defer_devices else ""
@@ -1554,6 +1555,12 @@ class LaunchController:
                  "campaign": "刷取中",
                  "campaign_demo": "路线演示中"}.get(mode, "试跑中")
         self.message(state, "已确认魂3在前台。", "active")
+        if self.mouse_pass is not None:
+            try:
+                self.mouse_pass.switch(True)
+            except RuntimeError as exc:
+                raise RouteStop(str(exc)) from exc
+            windows.tool_hwnd = self.mouse_pass.hwnd
         self.route_thread = threading.Thread(target=self.run_route, args=(windows, info, mode, replay), daemon=True)
         self.route_thread.start()
 

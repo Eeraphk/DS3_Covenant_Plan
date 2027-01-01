@@ -73,7 +73,7 @@ def log_failure(exc, stage, atlas, retry):
         line = (f"{datetime.now().isoformat(timespec='seconds')} "
                 f"entry={'atlas' if atlas else 'direct'} attempt={2 if retry else 1} "
                 f"stage={stage} error={type(exc).__name__} code={code} hr={hr} inner={cause} "
-                f"version=1.0.2 "
+                f"version=1.0.3 "
                 f"at={','.join(trace[-5:]) or '-'}\n").encode("utf-8")
         if _write_diagnostic(path, line):
             return r"data\startup.log"

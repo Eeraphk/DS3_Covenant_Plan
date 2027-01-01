@@ -446,7 +446,8 @@ function renderEnvironment(state) {
   disable("environment-one", !state.idle);
   byId("environment-status").dataset.tone = changed ? "idle" : tone;
   disable("environment-start", !state.idle || !!state.deviceIssue || !scope.length);
-  display("environment-status", running ? report.step : !scope.length ? "请至少选择一条路线。"
+  display("environment-status", running ? (state.mousePass
+    ? `鼠标穿透中 · ${state.keys.stop} 或切回工具停止　${report.step}` : report.step) : !scope.length ? "请至少选择一条路线。"
     : changed || !rows.length ? `开始后请在 8 秒内切回游戏。按 ${state.keys.stop} 可停止。`
       : tone === "success" ? `已检查 ${scope.length} 条路线。手动配装的项目请自行确认。`
         : "检查结束。请核对提示，调整后可再次检查。");
@@ -960,6 +961,8 @@ function render(state) {
     byId(page).hidden = !selected;
   }
   disable("stop", !state.canStop);
+  byId("stop").classList.toggle("passing", !!state.mousePass);
+  display("stop-label", state.mousePass ? "鼠标穿透中" : "停止");
   byId("window-on-top").checked = state.windowOnTop;
   disable("window-on-top", !!state.readOnly);
 

@@ -107,7 +107,7 @@ class ReleaseGuards(TestCase):
         files = package.portable_source(package.read_source())
         for name in ("README.md", "使用说明.txt"):
             text = package.copy_content(name, files[name]).decode("utf-8-sig")
-            self.assertIn("1.0.2", text)
+            self.assertIn("1.0.3", text)
             self.assertIn("启动检查（无法启动时使用）.exe", text)
             self.assertIn("只读", text)
             self.assertIn("修复并启动", text)

@@ -593,7 +593,11 @@ class Game:
             self.access_verified = True
             self.check_stop()
         if self.windows.current() != self.info:
-            if self.windows.foreground_handle() != self.info.hwnd:
+            foreground = self.windows.foreground_handle()
+            if foreground and foreground == getattr(self.windows, "tool_hwnd", None):
+                self.stopped.set()
+                raise RouteCancelled("已切回工具，停止当前任务")
+            if foreground != self.info.hwnd:
                 raise GameFocusLost()
             raise GameWindowUnavailable("魂3窗口位置、尺寸或 DPI 发生变化，或无法确认窗口")
 

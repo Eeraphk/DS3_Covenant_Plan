@@ -67,6 +67,85 @@ def render_document():
             .replace("/* SCRIPT */", script))
 
 
+class MousePassThrough:
+    """Change only our own top-level window, never the game or global cursor."""
+    LAYERED = 0x80000
+    TRANSPARENT = 0x20
+
+    def __init__(self, window):
+        self.window = window
+        self.hwnd = None
+        self.added = 0
+        self.user = ctypes.WinDLL("user32", use_last_error=True)
+        self.user.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+        self.user.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.LONG)
+        self.user.SetLayeredWindowAttributes.argtypes = (
+            wintypes.HWND, wintypes.DWORD, wintypes.BYTE, wintypes.DWORD)
+        self.user.GetForegroundWindow.restype = wintypes.HWND
+
+    def _style(self, hwnd, value=None):
+        ctypes.set_last_error(0)
+        result = (self.user.GetWindowLongW(hwnd, -20) if value is None
+                  else self.user.SetWindowLongW(hwnd, -20, value))
+        if not result and ctypes.get_last_error():
+            raise ctypes.WinError(ctypes.get_last_error())
+        return result
+
+    def _apply(self, hwnd, enable):
+        current = self._style(hwnd)
+        if enable:
+            mask = self.LAYERED | self.TRANSPARENT
+            self.added = mask & ~current
+            self.hwnd = hwnd
+            try:
+                self._style(hwnd, current | mask)
+                if self.added & self.LAYERED:
+                    if not self.user.SetLayeredWindowAttributes(hwnd, 0, 255, 2):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                if self._style(hwnd) & mask != mask:
+                    raise OSError("窗口未接受鼠标穿透")
+            except OSError:
+                self._apply(hwnd, False)
+                raise
+        else:
+            self._style(hwnd, current & ~self.added)
+            if self._style(hwnd) & self.added:
+                raise OSError("未能恢复窗口交互")
+            self.hwnd = None
+            self.added = 0
+
+    def switch(self, enable):
+        if enable == bool(self.hwnd):
+            return
+        try:
+            from System import Action
+
+            def apply():
+                self._apply(self.window.native.Handle.ToInt64(), enable)
+            self.window.native.Invoke(Action(apply))
+        except Exception as exc:
+            raise RuntimeError(f"无法切换鼠标穿透，请重启工具。{exc}") from exc
+
+    def sync(self, controller):
+        if controller.task not in ("route", "capture", "environment"):
+            self.switch(False)
+        elif self.hwnd:
+            if self.user.GetForegroundWindow() == self.hwnd:
+                controller.stop()
+                self.switch(False)
+        elif controller.task in ("capture", "environment"):
+            # Wait for the player to switch from the countdown/dialog to DS3.
+            windows = controller.recorder.windows
+            stopped = (controller.environment_stop if controller.task == "environment"
+                       else controller.recorder.stop_event)
+            if windows and stopped and not stopped.is_set() and windows.current():
+                try:
+                    self.switch(True)
+                except RuntimeError as exc:
+                    controller.stop()
+                    controller.message("无法启动鼠标穿透", str(exc), "error")
+
+
 class WebBridge:
     def __init__(self, controller, folder_dialog, *, desktop=False, on_ready=None,
                  startup_cancelled=None, on_progress=None):
@@ -90,6 +169,7 @@ class WebBridge:
         self._startup_cancelled = startup_cancelled
         self._progress = on_progress
         self._window = None
+        self._mouse = None
         self._atlas_inbox = None
 
     def options(self):
@@ -331,7 +411,11 @@ class WebBridge:
                     if self._atlas_inbox is not None:
                         self._atlas_inbox.poll(self._controller, self._window)
                 running = self._controller.tick()
+                if self._mouse is not None:
+                    self._mouse.sync(self._controller)
                 state = self._controller.snapshot()
+                if self._mouse is not None:
+                    state["mousePass"] = bool(self._mouse.hwnd)
                 revision, previous = self._published
                 if state != previous:
                     self._published = (revision + 1, state)
@@ -344,8 +428,12 @@ class WebBridge:
             self._controller.stop_and_join()
         finally:
             self._close_requested.set()
-            self._ready_to_close.set()
-            self._window.destroy()
+            try:
+                if self._mouse is not None:
+                    self._mouse.switch(False)
+            finally:
+                self._ready_to_close.set()
+                self._window.destroy()
 
     def _process_commands(self):
         while not self._close_requested.is_set():
@@ -425,6 +513,8 @@ def launch_web(dpi_mode, recording_tab, *, on_shown=None, startup_cancelled=None
         if window is None:
             raise RuntimeError("无法创建 WebView2 窗口。")
         bridge._attach(window)
+        bridge._mouse = MousePassThrough(window)
+        controller.mouse_pass = bridge._mouse
         window.events.initialized += initialized
         window.events.before_show += dark_title_bar
         if on_progress:

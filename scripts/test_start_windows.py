@@ -703,7 +703,7 @@ class PortableStart(unittest.TestCase):
         result = self.check_text()
         self.assertRegex(result.stdout, r"NET Framework Release=\d{6}")
         self.assertRegex(result.stdout, r"WebView2 Runtime=(?:\d+\.\d+\.\d+\.\d+|unavailable)")
-        self.assertIn("v1.0.2", result.stdout)
+        self.assertIn("v1.0.3", result.stdout)
         self.assertNotIn("repairable=", result.stdout)
         self.assertNotIn("startup.log", result.stdout)
         self.assertEqual(result.returncode, int("Runtime=unavailable" in result.stdout))

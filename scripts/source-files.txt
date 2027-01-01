@@ -160,6 +160,7 @@ apps/covenant/tests/test_travel_retry.py
 apps/covenant/tests/test_visual_calibration.py
 apps/covenant/tests/test_weapon_recovery.py
 apps/covenant/tests/test_web_launcher.py
+apps/covenant/tests/test_window_clicks.py
 apps/covenant/tests/test_window_fit.py
 apps/covenant/travel_route.py
 apps/covenant/ui/fonts/OFL-Ma-Shan-Zheng.txt

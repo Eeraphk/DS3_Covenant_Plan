@@ -318,6 +318,18 @@ h1 {
   background: #351b21f0;
   color: #ffe2df;
 }
+.button.stop.passing {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+  color: #ffda99;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.stop.passing kbd { margin: 0; }
+.stop.passing kbd::after { content: " 停止"; }
+.stop.passing::after { content: "Alt+Tab 切回停止"; font-size: 11px; }
 .button.stop:hover:not(:disabled) { background: #74232d; }
 .button:disabled {
   border-color: #554448;
