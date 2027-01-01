@@ -254,6 +254,49 @@ def enable_dpi():
     raise RuntimeError("无法启用每显示器 DPI 感知。请直接用 start.bat 启动，勿从已加载截图库的交互环境运行。")
 
 
+class WindowFitError(RuntimeError):
+    pass
+
+
+def fit_candidate(info):
+    # Only a full-width window missing up to one caption/taskbar.
+    return info.dpi == 96 and info.width == 1920 and 984 <= info.height <= 1080
+
+
+def fit_game_window(windows, info, stopped):
+    """Once per task, before any capture or input. Never resize mid-replay."""
+    if not fit_candidate(info) or not hasattr(type(windows), "monitor_display"):
+        return info
+    screen = windows.monitor_display(info.hwnd)
+    if screen is None or (screen.right - screen.left, screen.bottom - screen.top) != (1920, 1080):
+        return info
+    target = dataclasses.replace(info, x=screen.left, y=screen.top, height=1080)
+    if info == target:
+        return info
+    rect = windows.captioned_rect(info.hwnd)
+    if rect is None:
+        return info
+    # GetWindowRect includes invisible resize borders. Use measured offsets.
+    bounds = (rect.left + target.x - info.x, rect.top + target.y - info.y,
+              rect.right - rect.left, rect.bottom - rect.top + target.height - info.height)
+    if stopped.is_set() or windows.current() != info:
+        raise WindowFitError("窗口已变化或操作已取消，请切回魂3后重试。")
+    if not windows.move_client(info.hwnd, bounds):
+        raise WindowFitError("调整窗口失败，请确保游戏和工具权限一致，再用窗口化 1920×1080 重试。")
+    stable = 0
+    for _ in range(20):
+        if stopped.wait(.05):
+            raise WindowFitError("已取消窗口调整。")
+        current = windows.current()
+        if not current or (current.hwnd, current.pid, current.dpi) != (info.hwnd, info.pid, info.dpi):
+            raise WindowFitError("调整期间游戏失焦或窗口变化，请切回魂3后重试。")
+        stable = stable + 1 if current == target else 0
+        if stable >= 5:
+            return current
+    raise WindowFitError(f"窗口调整后未稳定在屏幕内，当前 {current.width}×{current.height}。"
+                         "请退出窗口吸附或布局工具，重新应用窗口化 1920×1080 后重试。")
+
+
 class WindowsClient:
     def __init__(self):
         from ctypes import wintypes as w
@@ -274,6 +317,30 @@ class WindowsClient:
         self.k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
         self.k.CloseHandle.argtypes = [w.HANDLE]
         self.cache = {}
+
+    def monitor_display(self, hwnd):
+        from display_mode import game_monitor
+        monitor = game_monitor(hwnd)
+        return monitor.display if monitor else None
+
+    def captioned_rect(self, hwnd):
+        w, u = self.w, self.u
+        u.GetWindowLongW.argtypes = (w.HWND, ctypes.c_int)
+        u.GetWindowRect.argtypes = (w.HWND, ctypes.POINTER(w.RECT))
+        style = u.GetWindowLongW(hwnd, -16)  # GWL_STYLE
+        # WS_CAPTION required, reject child, minimized and maximized windows.
+        if style & 0x00C00000 != 0x00C00000 or style & 0x61000000:
+            return None
+        rect = w.RECT()
+        return rect if u.GetWindowRect(hwnd, ctypes.byref(rect)) else None
+
+    def move_client(self, hwnd, bounds):
+        w = self.w
+        move = self.u.SetWindowPos
+        move.argtypes = (w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT)
+        # NOZORDER | NOACTIVATE | NOSENDCHANGING | ASYNCWINDOWPOS.
+        # Avoid the default max tracking height cap on a captioned 1080p window.
+        return bool(move(hwnd, None, *bounds, 0x0004 | 0x0010 | 0x0400 | 0x4000))
 
     def foreground_handle(self):
         return int(self.u.GetForegroundWindow() or 0)
@@ -491,6 +558,8 @@ class Recorder:
             info = self.windows.current()
             if info is None:
                 raise RuntimeError("前台不是 DarkSoulsIII.exe，未捕获任何画面。请切回游戏后重新开始。")
+            if purpose == "capture":
+                info = fit_game_window(self.windows, info, self.stop_event)
             if info.width % 2 or info.height % 2:
                 raise RuntimeError("游戏客户区宽高需要为偶数，以避免录像编码器裁掉像素。请选用如1920×1080的固定分辨率。")
             if purpose == "capture" and (info.width, info.height, info.dpi) != GEOMETRY:

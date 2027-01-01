@@ -2,6 +2,7 @@
 
 import time
 
+from capture import WindowFitError, fit_game_window
 from concord_route import (
     GEOMETRY, Game, GameFocusLost, GameWindowUnavailable, RouteCancelled, RouteStop, RouteWindows, load_calibrated_vision,
 )
@@ -427,7 +428,14 @@ def inspect_environment(references, coin_path, stopped, listener, progress, *, m
                   "魂3未在前台。请开始检查后切回游戏。")
         return [result("游戏窗口", "warning", detail)]
 
+    before = info
+    try:
+        info = fit_game_window(windows, info, stopped)
+    except WindowFitError as exc:
+        return [result("游戏窗口", "warning", str(exc))]
     size = f"{info.width}×{info.height} / DPI {info.dpi}"
+    if before != info:
+        size += " · 已自动适配 1080p 窗口"
     if (info.width, info.height, info.dpi) != GEOMETRY:
         return [result("游戏窗口", "warning", f"当前 {size}。画面识别需要 1920×1080 / DPI 96。")]
 

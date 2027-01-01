@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 
-from capture import BASE, DATA, GEOMETRY, WindowsClient, enable_dpi
+from capture import BASE, DATA, GEOMETRY, WindowsClient, WindowFitError, enable_dpi, fit_game_window
 from game_frames import (DesktopFrames, WindowFrameError, WindowFrameSource, WindowFrameStale,
                          observe_frames, open_desktop, open_game_screen)
 
@@ -230,8 +230,19 @@ def acquire_game(windows, stopped, listener):
             if not info or (info.hwnd, info.pid) != (hwnd, pid):
                 raise RouteStop("切换后魂3失去前台")
 
-    require_geometry(info)
+    info = prepare_geometry(windows, info, stopped)
     print("魂3已在前台，正在检查起点。", flush=True)
+    return info
+
+
+def prepare_geometry(windows, info, stopped):
+    try:
+        info = fit_game_window(windows, info, stopped)
+    except WindowFitError as exc:
+        if stopped.is_set():
+            raise RouteCancelled("已请求停止") from exc
+        raise RouteRepairError(str(exc), "game") from exc
+    require_geometry(info)
     return info
 
 
@@ -1034,7 +1045,7 @@ def run_journaled(windows, info, stopped, listener, mode, rounds, mouse_step, no
 
         evidence = None
         try:
-            require_geometry(info)
+            info = prepare_geometry(windows, info, stopped)
             if campaign:
                 if campaign.demo:
                     label, count = "路线演示", f"{len(campaign.routes)} 项，未完成时各重试一次"

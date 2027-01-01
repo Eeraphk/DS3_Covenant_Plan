@@ -15,9 +15,9 @@ import winsound
 
 from atlas_launch import StockPreview
 from battle_recording import BATTLE_FRAMES, TIMELINE_FILES
-from capture import APP_DIR, BASE, DATA, MATERIALS, Recorder, atomic_json, read_user_json
+from capture import APP_DIR, BASE, DATA, MATERIALS, Recorder, atomic_json, fit_candidate, read_user_json
 from concord_route import (
-    GEOMETRY, RECOVERY_ROUNDS, ROUTE_MODES as LEGACY_MODES, GameFocusLost, GameWindowUnavailable,
+    RECOVERY_ROUNDS, ROUTE_MODES as LEGACY_MODES, GameFocusLost, GameWindowUnavailable,
     RouteCancelled, RouteRepairError, RouteStop, RouteWindows, run_journaled,
 )
 from environment_check import inspect_environment, result as environment_result
@@ -1277,7 +1277,7 @@ class LaunchController:
             self.message("参考录像不可用", "请先录制或选择该材料的一轮参考录像。", "error")
             self.add_repair("battle_missing", key)
             return
-        if (info.width, info.height, info.dpi) != GEOMETRY:
+        if not fit_candidate(info):
             self.repairs = []
             self.message("游戏窗口规格不符", "请使用 1920×1080、DPI 96 的游戏客户区。", "error")
             self.add_repair("game", key)

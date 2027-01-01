@@ -1,4 +1,4 @@
-﻿DS3_Covenant_Plan   |   Windows 11 x64   |   1.0.1
+﻿DS3_Covenant_Plan   |   Windows 11 x64   |   1.0.2
 
 先完整解压，在同一个文件夹内双击
   启动誓约胜利之剑.exe    刷六种誓约物、只刷一种、录自己的路线

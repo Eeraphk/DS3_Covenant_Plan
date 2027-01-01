@@ -1,6 +1,6 @@
 # 从源码重建 Windows 便携版
 
-日常使用直接看[玩家说明](../README.md)。本文面向维护者。版本 `1.0.1`，仓库名 `DS3_Covenant_Plan`。构建只操作本机文件，不推送、不创建 Release，也不依赖 GitHub Actions。
+日常使用直接看[玩家说明](../README.md)。本文面向维护者。版本 `1.0.2`，仓库名 `DS3_Covenant_Plan`。构建只操作本机文件，不推送、不创建 Release，也不依赖 GitHub Actions。
 
 ## 目录
 
@@ -76,7 +76,7 @@ python -B -X utf8 scripts/test_start_windows.py --inputs ../v1.0.0/DS3_Covenant_
 
 ## 发行文件名
 
-v1.0.1 的 Windows 便携版与项目源码由上述命令生成。另附 DS3_Covenant_Plan-FFmpeg-source.zip，包含 [FFmpeg 源码与插件构建资料](dependencies.md)。SHA256SUMS.txt 列出三个压缩包的 SHA-256。
+v1.0.2 的 Windows 便携版与项目源码由上述命令生成。另附 DS3_Covenant_Plan-FFmpeg-source.zip，包含 [FFmpeg 源码与插件构建资料](dependencies.md)。SHA256SUMS.txt 列出三个压缩包的 SHA-256。
 
 发布前先核对[素材来源](assets.md)、[运行库](dependencies.md)、实际下载与校验值。不要上传用过的程序目录。
 

@@ -1,4 +1,4 @@
-"""Read the display mode for the game monitor, only during a manual check."""
+"""Read monitor bounds at startup and display mode during a manual check."""
 
 import ctypes
 from ctypes import wintypes
@@ -48,7 +48,7 @@ def display_modes(user, device):
     return results.pop() if len(results) == 1 else None
 
 
-def game_display_mode(hwnd):
+def game_monitor(hwnd):
     user = ctypes.WinDLL("user32")
     monitor_of = user.MonitorFromWindow
     monitor_of.argtypes = (wintypes.HWND, wintypes.DWORD)
@@ -61,4 +61,9 @@ def game_display_mode(hwnd):
     info.size = ctypes.sizeof(info)
     if not monitor or not get_info(monitor, ctypes.byref(info)):
         return None
-    return display_modes(user, info.device)
+    return info
+
+
+def game_display_mode(hwnd):
+    info = game_monitor(hwnd)
+    return display_modes(ctypes.WinDLL("user32"), info.device) if info else None

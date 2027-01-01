@@ -11,11 +11,11 @@ using System.Runtime.InteropServices;
 [assembly: System.Reflection.AssemblyTitle("誓约胜利之剑与全收集图鉴启动检查")]
 [assembly: System.Reflection.AssemblyDescription("分别检查两款工具的启动组件。确认官方来源后，可按提示修复当前工具。")]
 [assembly: System.Reflection.AssemblyProduct("DS3_Covenant_Plan")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
 #elif FARM && !REPAIR
 [assembly: System.Reflection.AssemblyTitle("启动誓约胜利之剑")]
 [assembly: System.Reflection.AssemblyProduct("誓约胜利之剑")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.2.0")]
 #endif
 
 class Start {
@@ -98,7 +98,7 @@ class Start {
     // Never start a second copy if the first is alive or the user has seen its UI.
     static string Record(string dir, bool atlas, int attempt, string stage, int code, string detail = null) {
         try {
-            string line = String.Format("{0:yyyy-MM-ddTHH:mm:ss} entry={1} attempt={2} stage={3} code={4} version=1.0.1\n",
+            string line = String.Format("{0:yyyy-MM-ddTHH:mm:ss} entry={1} attempt={2} stage={3} code={4} version=1.0.2\n",
                 DateTime.Now, atlas ? "atlas" : "direct", attempt, stage, code);
             if (detail != null) line = line.TrimEnd() + " " + detail.Replace("\r\n", " | ").Trim() + "\n";
             if (Directory.Exists(dir) && StartupHealth.WriteLog(Path.Combine(dir, "data"), line))
